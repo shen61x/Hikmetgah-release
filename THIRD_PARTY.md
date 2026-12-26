@@ -1,25 +1,12 @@
-# Third-party components — pre-release checklist
+# Third-party information — release 1.3.9 preview
 
-This inventory is not a license grant or a completed distribution audit. The application source branch contains no third-party binaries or model weights. Each separate model retains its model card and terms; users download weights independently.
+Hikmetgâh's own source is MIT (see LICENSE). The project owner confirmed the QuietSignals background is self-created / AI-generated. The current public source and Linux source installer distribute no third-party binaries or AI weights. The Mac archive includes independently built text/audio runtimes and their upstream license notices; unused legacy image/video runtimes and Real-ESRGAN binaries/weights are excluded.
 
-| Component | Upstream / provenance | Before a public binary release |
-| --- | --- | --- |
-| llama.cpp | https://github.com/ggml-org/llama.cpp — deployed build b13547 | Include upstream license and exact build provenance. |
-| whisper.cpp | https://github.com/ggml-org/whisper.cpp | MIT upstream; Mac worker reports whisper 1.9.6-dev and ggml commit 5eaee0c; add exact upstream and linked-component notices before distributing the framework. |
-| Qt 6.8 (Linux) | https://www.qt.io/licensing/ — Debian Qt dynamic libraries | Verify the actual included libraries, license variants, notices, source information and user relinking rights; do not assume all modules have identical terms. |
-| ComfyUI | https://github.com/Comfy-Org/ComfyUI — pinned revision 42fcf290e59d10fc02f0ffeda9a2be8232402b88 | GPL-3.0; separate locally installed upstream process accessed through its local API. Not bundled in the source or packages. |
-| ComfyUI-GGUF | https://github.com/city96/ComfyUI-GGUF — pinned revision 6ea2651e7df66d7585f6ffee804b20e92fb38b8a | Apache-2.0; separate local installation, not bundled. |
-| FLUX.2 Klein 4B, Qwen3 text encoder, VAE | https://huggingface.co/Comfy-Org/Flux-2-Klein-4B and model-card sources documented in setup | Do not bundle weights; check each exact revision and license. Other variants may be non-commercial. |
-| Real-ESRGAN | https://github.com/xinntao/Real-ESRGAN and https://github.com/xinntao/Real-ESRGAN-ncnn-vulkan | Verify exact binary and model notices, including ncnn dependencies. |
-| stable-diffusion.cpp | https://github.com/leejet/stable-diffusion.cpp — legacy runtime carried in preview package | Include required notices for exact code and linked libraries or omit unused runtime from public package. |
-| Apple ml-stable-diffusion | https://github.com/apple/ml-stable-diffusion — legacy Mac runtime | Include upstream license/acknowledgements if distributed or remove unused runtime. |
-| Third-party artwork and workflows | Workflow templates MIT, attribution and upstream license added; verify artwork provenance | Retain attribution and exclude private examples; audit historical commits. |
+- Mac included llama.cpp b13547 (MIT), with exact upstream license and vendor notices, and whisper.cpp 1.9.6-dev / reported ggml commit 5eaee0cc9024eb9e9a99469199920c8b7f5cb9ec (MIT); see [MAC notices](macos/ThirdPartyNotices/NOTICE.md). macOS frameworks are provided by the operating system.
+- Linux system-provided Qt 6.8+ and FFmpeg are not distributed. The native source installer links the application against the user's distribution packages; see [Linux notices](THIRD-PARTY-NOTICES.md).
+- ComfyUI (GPL-3.0) is installed separately and accessed through a local process/API; ComfyUI-GGUF (Apache-2.0) is an optional upstream extension. No runtime source, binaries or weights from either are shipped in release archives. See https://github.com/Comfy-Org/ComfyUI and https://github.com/city96/ComfyUI-GGUF.
+- The adapted workflow examples are MIT licensed by Comfy Org; [upstream MIT notice](macos/Workflows/LICENSE-ComfyOrg) and attribution included.
+- Real-ESRGAN is fetched directly from the official v0.2.5.0 release by an optional, checksum-verified setup script. Its independently distributed runtime and models retain their upstream terms. No copied binaries or weights are included.
+- AI model licenses are independent of Hikmetgâh. Users obtain exact model weights from their original upstream repositories and must follow their model cards/terms.
 
-## Public release gates
-
-- Project owner selected MIT for Hikmetgâh's own code on 2026-12-26. See [LICENSE](LICENSE). Third-party works and models remain subject to their own terms.
-- Release candidate source and Git history checked: no personal email in authorship metadata and no obvious private paths or credential patterns in the candidate source. Keep future commits on GitHub's dedicated noreply address.
-- Verify exact runtime dependency licenses and notice files for both binary packages. Do not publish model weights or personal data.
-- Owner reports T490 Omarchy startup successful; actual Linux GPU generation and broader distro compatibility remain experimental.
-- Document reproducible macOS and Linux packaging, public download checksums and OS/architecture compatibility; notarization is not yet available for Mac.
-- Prepare private review first; obtain owner's approval before making the repository public.
+The previous private AppImage is not distributed due to outstanding matching Qt/FFmpeg third-party notice/corresponding-source obligations. The public Linux release is native source only. The Mac package is ad hoc signed, not notarized. A clean-room rebuild without the independently built Mac runtime seed and additional Linux target-device tests remain future work.

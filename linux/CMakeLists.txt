@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.22)
 project(HikmetgahLinux LANGUAGES CXX)
 
-find_package(Qt6 6.2 REQUIRED COMPONENTS Quick Network Concurrent Multimedia)
+find_package(Qt6 6.8 REQUIRED COMPONENTS Quick Network Concurrent Multimedia)
 qt_add_executable(hikmetgah-linux-smoke smoke.cpp)
 target_compile_features(hikmetgah-linux-smoke PRIVATE cxx_std_17)
 target_link_libraries(hikmetgah-linux-smoke PRIVATE Qt6::Quick Qt6::Network Qt6::Concurrent Qt6::Multimedia)
@@ -56,7 +56,7 @@ add_test(NAME mac_workspace_controls COMMAND hikmetgah --smoke --workspace-parit
 set_tests_properties(mac_workspace_controls PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software" TIMEOUT 10)
 
-find_package(Qt6 6.2 REQUIRED COMPONENTS Test)
+find_package(Qt6 6.8 REQUIRED COMPONENTS Test)
 qt_add_executable(hikmetgah-input-test app/test_input.cpp app/desktop.cpp app/desktop.h app/catalog.cpp app/catalog.h app/imageengine.cpp app/imageengine.h app/chatimage.cpp app/chatimage.h app/picturebundle.cpp app/picturebundle.h app/audioengine.cpp app/audioengine.h app/videoengine.cpp app/videoengine.h app/wanengine.cpp app/wanengine.h app/presentation.h)
 target_compile_features(hikmetgah-input-test PRIVATE cxx_std_17)
 target_link_libraries(hikmetgah-input-test PRIVATE Qt6::Quick Qt6::Network Qt6::Concurrent Qt6::Test Qt6::Multimedia)

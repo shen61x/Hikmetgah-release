@@ -2,35 +2,35 @@
 
 # Hikmetgâh (Place of Wisdom)
 
-Local AI on your own computer. Native Mac and Linux applications for text, coding, audio, and chat-integrated image generation. [Deutsch](README.de.md)
+Native local AI for Apple Silicon macOS and Linux x86-64. [Deutsch](README.de.md)
 
-**Release candidate / private preview:** Mac 1.3.8 and Linux x86-64 preview. Both use local inference; model discovery and installing runtimes or downloading weights require internet. There are no bundled model weights in the source repository.
+Chat, coding, audio transcription and chat-integrated image generation/editing. Inference runs locally. Internet is needed for model discovery and the initial optional runtime and model downloads.
 
-## Install on Linux
+## Install
 
-Download the Linux release package when available, extract it, and open the extracted folder in a terminal. Run one command:
+### Linux (native source installer)
+
+Download and extract the [Linux source installation package](https://github.com/shen61x/Hikmetgah-release/releases/tag/v1.3.9-preview). With your distribution's Qt 6.8+ development dependencies installed, run once in the extracted folder:
 
 ```bash
 bash install-linux.sh
 ```
 
-This installs the AppImage and desktop launcher for the current user, with an icon and no sudo. Open Hikmetgâh from the app menu afterwards. Re-running the command updates the application; `bash install-linux.sh --uninstall` removes the launcher and application while preserving models, chats and settings. See [Linux installation and setup](linux/README.md). Local ComfyUI image generation has a separate optional setup; the installer does not silently download several gigabytes.
+Hikmetgâh then appears in your application launcher with its icon. If build dependencies are missing, the script prints the appropriate package suggestions (`bash install-linux.sh --deps`). No sudo, system package installations, model downloads or network connections are performed automatically by the installer. Read [full Linux instructions](README-NATIVE.md) for the optional local model engines and ComfyUI.
 
-## Install on macOS
+### macOS (Apple Silicon)
 
-The release application is built for Apple Silicon; download the verified Mac package when available, extract it and place `Hikmetgâh.app` in Applications. No terminal is needed for routine app use. The current development build is ad hoc signed, not notarized. See [Mac development and runtime notes](macos/README.md).
+Download and extract the [Mac ZIP](https://github.com/shen61x/Hikmetgah-release/releases/tag/v1.3.9-preview) and move Hikmetgâh.app to Applications. This preview is ad hoc signed, not notarized. The two optional scripts install local ComfyUI/FLUX and Real-ESRGAN directly from pinned upstream sources rather than bundling them. [Mac setup instructions](macos/README-MAC-INSTALL.md).
 
-## Features and status
+## Status: 1.3.9 preview
 
-- Separate Chat and Coding workspaces, model management, audio transcription and locally processed attachments.
-- Chat images: create, edit with references, style transfer, copy/save and upscale. On Mac, Qwen can help formulate image prompts and FLUX runs locally in ComfyUI. Linux currently uses explicit workflow selection and image-intent recognition; the Mac prompt planner and Wild Africa LoRA are not yet fully ported.
-- Mac 1.3.8 launched on real M4 hardware; existing chat history and workflow controls preserved. Linux AppImage and installer passed 18 automated tests in Debian 13, including a local ComfyUI API fixture. The owner reports the Linux app starts on a ThinkPad T490 running Omarchy. Actual Linux GPU rendering, CachyOS and broader distribution compatibility remain unverified. No OpenClaw integration is available.
-- Model memory fit, speed, and GPU support depend on hardware, quantization and runtime. Old CPUs may be slow. The app does not promise complete Mac/Linux feature parity.
+- Separate Chat, Coding and Audio; local language models, document text extraction and model management.
+- Image generation/editing with one or two references, style transfer, copy/save and optional 4× upscale. Mac has its Qwen prompt writer and Wild Africa LoRA; Linux uses explicit workflows and image intent recognition. No OpenClaw integration.
+- Mac candidate 1.3.9 started on M4; external upscaler tested. Linux native installer and 18/18 tests passed in Debian 13/Qt 6.8.2, but the native installation and real GPU rendering still need tests on Omarchy/CachyOS. An earlier private AppImage started on the owner's ThinkPad T490 with Omarchy; it is not publicly distributed.
+- No model weights, user chats or personal configuration in the public packages. Model/runtime support and speed vary by hardware. Older Linux distributions may not provide Qt 6.8.
 
-## Development and distribution
+## Source and licenses
 
-- [macOS sources](macos/) and [Linux sources](linux/)
-- [Third-party dependency and release checklist](THIRD_PARTY.md)
-- No model weights, user chats, credentials, personal configuration or application binaries in this source branch.
+[macOS source](macos/) · [Linux source](linux/) · [MIT License](LICENSE) · [Third-party notices](THIRD_PARTY.md) · [Linux dependency details](THIRD-PARTY-NOTICES.md)
 
-The project's own source code is licensed under the [MIT License](LICENSE). Third-party components, artwork and model weights retain their respective terms. The initial source preview has a clean commit history. Binary release packages remain subject to a separate third-party notice and redistribution review.
+Hikmetgâh's own code is MIT. External models and separately distributed components have their own licensing terms. The source preview does not redistribute Qt, FFmpeg or an AppImage runtime. The Mac binary includes the pinned text/audio runtimes and notices; other engines and weights are obtained directly upstream through explicit setup scripts. No full parity or commercial-grade support is claimed.

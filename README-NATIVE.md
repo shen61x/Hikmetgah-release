@@ -1,0 +1,96 @@
+# Hikmetgâh — native Linux source release candidate
+
+This is a distinct source-only distribution. It does not contain the older
+private AppImage, Qt, FFmpeg, AppImage runtime, inference engines, or model
+binaries. The installer compiles the supplied source on your computer using
+your distribution's development packages.
+
+## Install
+
+Extract the entire archive and open a terminal in its root. If development
+dependencies are already installed:
+
+```bash
+bash install-linux.sh
+```
+
+If prerequisites are missing, the script explains what to install. To see the
+suggested distribution packages beforehand:
+
+```bash
+bash install-linux.sh --deps
+```
+
+On Omarchy/CachyOS, the suggested packages include the distribution's Qt Multimedia FFmpeg backend. If the required packages are missing, use the displayed pacman command once before running the installer. Qt 6.8 or newer is required, together with a C++17 compiler, CMake, Ninja, Qt
+Multimedia and its QML/platform/image plugins. Debian 13 x86-64 is the reference
+test environment. Arch-family (Omarchy/CachyOS) package suggestions are provided,
+but the native installer has not yet been tested on those machines. The older
+private AppImage test does not certify this new distribution. Older Linux Mint
+releases may not provide Qt 6.8 in their standard package repositories.
+
+The installer builds locally in an isolated temporary directory and starts a
+short offscreen smoke test before replacing the launcher. No sudo, internet
+access, model download or system package installation is performed by it. The
+application appears as Hikmetgâh in your desktop application menu; installation
+is user-local. Re-running the command updates the native app. Full automated
+tests are available with `bash install-linux.sh --test`. To uninstall:
+
+```bash
+bash install-linux.sh --uninstall
+```
+
+This removes the native app binary and its launcher, but preserves your
+models, chats, settings, optional runtime files and any previously installed
+AppImage file. The temporary compile output is removed automatically.
+
+## Local inference engines
+
+The app can use an existing compatible local llama.cpp server. New users who
+need the CPU engine may explicitly fetch the official pinned package. The
+commands below are optional and have separate downloads; nothing downloads
+by launching the native app. Do not select an engine if one is already installed
+and working.
+
+```bash
+bash install-engines.sh llama
+bash install-engines.sh whisper
+bash install-engines.sh upscale
+```
+
+Each script downloads the appropriate official upstream release directly,
+verifies the SHA-256, preserves the upstream license notices, and places the
+runtime under the native application's user-local library directory. The
+Real-ESRGAN package contains the two upscaling weights; this does not download
+any text, transcription or generative image models. Optional engines are
+independently distributed by their upstream projects and are not part of this
+release. Existing explicit runtime overrides remain supported, such as
+HIKMETGAH_LLAMA_SERVER, HIKMETGAH_WHISPER_CLI and HIKMETGAH_REALESRGAN_DIR.
+Use your distribution's `ffmpeg` for transcription audio conversion. GPU
+acceleration requires compatible hardware and drivers; CPU llama.cpp does not
+imply GPU acceleration.
+
+For FLUX image generation, the existing explicit local ComfyUI setup script
+is provided at `linux/packaging/setup-comfyui.sh`. It obtains the upstream
+ComfyUI/ComfyUI-GGUF projects, Python dependencies and approximately 5.29 GB of
+model files. CPU/GPU setup is separate, and actual local GPU generation has
+not been validated in this native release.
+
+## Scope
+
+Chat, Coding, Audio and chat-integrated create/edit/multi-reference/style,
+copy/download/anime/upscale actions remain in the current source. No OpenClaw
+integration. The old separate Image/Video pages are not presented in the
+sidebar. Local model quality, hardware acceleration and actual GPU generation
+are not certified by the automated API fixture. `linux/README.md` is the
+earlier development documentation; the instructions above supersede its
+AppImage packaging and install sections.
+
+## Licensing
+
+The original Hikmetgâh source is distributed under the MIT license (LICENSE).
+The original embedded artwork was confirmed by the owner as self-created / AI-generated. Separate third-party software
+is not relicensed; see THIRD-PARTY-NOTICES.md.
+
+## Verification
+
+Debian 13 x86-64, GCC 14.2, Qt 6.8.2 from official distribution packages: all 18 tests passed, including the actual native install and offscreen smoke test. Test dependencies were in an isolated SDK; no host packages were changed.

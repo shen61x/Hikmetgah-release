@@ -8,7 +8,14 @@ enum PictureSuperResolution {
         case general = "realesrgan-x4plus"
         case illustration = "realesrgan-x4plus-anime"
     }
-    static var runtime: URL? { Bundle.main.resourceURL?.appendingPathComponent("print-ai") }
+    static var runtime: URL? {
+        if let configured = ProcessInfo.processInfo.environment["HIKMETGAH_UPSCALE_RUNTIME"], configured.hasPrefix("/") {
+            let url = URL(fileURLWithPath:configured,isDirectory:true)
+            if available(url) { return url }
+        }
+        if let bundled = Bundle.main.resourceURL?.appendingPathComponent("print-ai"), available(bundled) { return bundled }
+        return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Hikmetgâh/PrintRuntime",isDirectory:true)
+    }
     static func available(_ root: URL? = runtime) -> Bool {
         guard let root else { return false }
         let fm = FileManager.default
