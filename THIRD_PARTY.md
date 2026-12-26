@@ -18,7 +18,7 @@ This inventory is not a license grant or a completed distribution audit. The app
 ## Public release gates
 
 - Project owner selected MIT for Hikmetgâh's own code on 2026-12-26. See [LICENSE](LICENSE). Third-party works and models remain subject to their own terms.
-- Historical source pattern scan found no obvious credential strings, but old commit authorship metadata includes a private email address. Prepare a clean public history without exposing it; preserve the private history until the owner approves a migration.
+- Release candidate source and Git history checked: no personal email in authorship metadata and no obvious private paths or credential patterns in the candidate source. Keep future commits on GitHub's dedicated noreply address.
 - Verify exact runtime dependency licenses and notice files for both binary packages. Do not publish model weights or personal data.
 - Perform real Linux device install/start and local-model tests; separately verify GPU image generation or clearly mark it experimental.
 - Document reproducible macOS and Linux packaging, public download checksums and OS/architecture compatibility; notarization is not yet available for Mac.
