@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Hikmetgâh
+Comment=Local AI workspaces
+Exec=hikmetgah
+Icon=hikmetgah
+Terminal=false
+Categories=Utility;Development;
+StartupNotify=true

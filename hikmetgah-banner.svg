@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="304" viewBox="0 0 960 304" role="img" aria-labelledby="title description">
+  <title id="title">Hikmetgâh (Place of Wisdom)</title>
+  <desc id="description">A native macOS app for local AI on Apple Silicon.</desc>
+  <defs>
+    <linearGradient id="background" x2="1" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#12192D"/><stop offset="1" stop-color="#080D1A"/>
+    </linearGradient>
+    <radialGradient id="halo">
+      <stop stop-color="#547EE9" stop-opacity=".38"/><stop offset="1" stop-color="#547EE9" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="accent"><stop stop-color="#92F3E2"/><stop offset="1" stop-color="#A9B6FF"/></linearGradient>
+    <pattern id="grid" width="20" height="20" patternUnits="userSpaceOnUse"><path d="M20 0H0V20" fill="none" stroke="#9CB7F4" stroke-opacity=".14"/></pattern>
+    <clipPath id="frame"><rect x="1" y="1" width="958" height="302" rx="27"/></clipPath>
+  </defs>
+  <g clip-path="url(#frame)">
+    <path d="M0 0H960V304H0Z" fill="url(#background)"/>
+    <ellipse cx="806" cy="143" rx="280" ry="259" fill="url(#halo)"/>
+    <rect x="624" y="0" width="336" height="304" fill="url(#grid)" opacity=".55"/>
+    <path d="M650 151h39l27-27m-66 59h45l22-22m118-43h29l26-26h45m-99 76h32l25 25h42" fill="none" stroke="#8CB2FF" stroke-opacity=".64" stroke-width="2"/>
+    <rect x="714" y="78" width="124" height="146" rx="28" fill="#141E38" stroke="#7C9EE9" stroke-width="1.5"/>
+    <rect x="728" y="92" width="96" height="118" rx="19" fill="#1D2D52" stroke="#576B9B"/>
+    <path d="M753 171v-38l23 18 23-18v38m-46 14 23 10 23-10" fill="none" stroke="url(#accent)" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <g fill="#A4D7FF"><circle cx="650" cy="151" r="3"/><circle cx="650" cy="183" r="3"/><circle cx="935" cy="92" r="3"/><circle cx="935" cy="193" r="3"/></g>
+    <path d="M55 60h27" stroke="#92F3E2" stroke-width="2" stroke-linecap="round"/>
+    <text x="96" y="66" fill="#B5C9F0" font-family="ui-monospace,Menlo,monospace" font-size="16" letter-spacing="3">PLACE OF WISDOM</text>
+    <text x="51" y="141" fill="#F5F7FF" font-family="Georgia,Times New Roman,serif" font-size="73" font-weight="700" letter-spacing="-2">Hikmetgâh</text>
+    <text x="55" y="192" fill="url(#accent)" font-family="system-ui,Helvetica,Arial,sans-serif" font-size="32" font-weight="700">Local AI for Apple Silicon</text>
+    <text x="55" y="229" fill="#CFDAF1" font-family="system-ui,Helvetica,Arial,sans-serif" font-size="22">Native macOS app for chat and coding</text>
+  </g>
+  <rect x="1" y="1" width="958" height="302" rx="27" fill="none" stroke="#34466E"/>
+</svg>

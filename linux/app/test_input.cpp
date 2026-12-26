@@ -1,0 +1,249 @@
+#include "chatimage.h"
+#include "desktop.h"
+#include "catalog.h"
+#include "imageengine.h"
+#include "picturebundle.h"
+#include "audioengine.h"
+#include "videoengine.h"
+#include "wanengine.h"
+#include "presentation.h"
+#include <QClipboard>
+#include <QDataStream>
+#include <QDir>
+#include <QColor>
+#include <QGuiApplication>
+#include <QQmlApplicationEngine>
+#include <QQmlContext>
+#include <QQuickItem>
+#include <QQuickWindow>
+#include <QTcpServer>
+#include <QTcpSocket>
+#include <QTemporaryDir>
+#include <QtTest>
+#include <iostream>
+
+#define CHECK(expr) do { if (!(expr)) { std::cerr << "Input test failed at line " << __LINE__ << ": " #expr << '\n'; return 1; } } while (false)
+
+static bool waitUntil(const std::function<bool()> &condition) {
+    for (int i = 0; i < 180 && !condition(); ++i) QTest::qWait(10);
+    return condition();
+}
+static QPoint centerOf(QQuickItem *item) {
+    return item->mapToScene(QPointF(item->width()/2, item->height()/2)).toPoint();
+}
+
+int main(int argc, char **argv) {
+    QGuiApplication app(argc, argv);
+    QTemporaryDir tmp;
+    CHECK(tmp.isValid());
+    qputenv("HIKMETGAH_LINUX_DATA_DIR", tmp.path().toUtf8());
+    if (app.arguments().contains("--acceleration-ui")) {
+        CHECK(QDir().mkpath(tmp.filePath("models")));
+        for (const auto &entry: QList<QPair<QString,QByteArray>>{{"fixture-dense.gguf","qwen3"},{"fixture-moe.gguf","qwen3moe"},{"fixture-30B-A3B.gguf","generic"}}) {
+            QFile f(tmp.filePath("models/"+entry.first)); CHECK(f.open(QIODevice::WriteOnly));
+            QDataStream d(&f); d.setByteOrder(QDataStream::LittleEndian);
+            d.writeRawData("GGUF",4); d<<quint32(3)<<quint64(0)<<quint64(1);
+            const QByteArray key("general.architecture");
+            d<<quint64(key.size()); d.writeRawData(key.constData(),key.size());
+            d<<quint32(8)<<quint64(entry.second.size()); d.writeRawData(entry.second.constData(),entry.second.size());
+            CHECK(d.status()==QDataStream::Ok);
+        }
+    }
+    QTcpServer server;
+    CHECK(server.listen(QHostAddress::LocalHost));
+    int completions = 0;
+    QObject::connect(&server, &QTcpServer::newConnection, &app, [&] {
+        auto *socket = server.nextPendingConnection();
+        auto request = std::make_shared<QByteArray>();
+        socket->setParent(&server);
+        QObject::connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+        QObject::connect(socket, &QTcpSocket::readyRead, socket, [socket, request, &completions] {
+            *request += socket->readAll();
+            const auto idx = request->indexOf("\r\n\r\n");
+            if (idx < 0) return;
+            QByteArray body = "{}";
+            QByteArray type = "application/json";
+            if (request->startsWith("GET /v1/models ")) body = R"({"data":[{"id":"fixture"}]})";
+            else if (request->startsWith("POST /v1/chat/completions ")) {
+                int bytes = -1;
+                for (auto line : request->left(idx).split('\n'))
+                    if (line.toLower().startsWith("content-length:")) bytes = line.mid(15).trimmed().toInt();
+                if (bytes < 0 || request->size() < idx + 4 + bytes) return;
+                ++completions;
+                body = "data: {\"choices\":[{\"delta\":{\"content\":\"OK\"}}]}\n\ndata: [DONE]\n\n";
+                type = "text/event-stream";
+            }
+            auto finish = [socket, body, type] {
+                socket->write("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: " + type
+                    + "\r\nContent-Length: " + QByteArray::number(body.size()) + "\r\n\r\n" + body);
+                socket->disconnectFromHost();
+            };
+            if (type=="text/event-stream" && QCoreApplication::arguments().contains("--animation-ui"))
+                QTimer::singleShot(650,socket,finish);
+            else finish();
+        });
+    });
+    Desktop studio; ChatImage chatImages; QObject::connect(&chatImages,&ChatImage::completed,&studio,&Desktop::appendImageResult); Catalog catalog; ImageEngine images; AudioEngine audio; VideoEngine video; WanEngine wan; PictureBundle wanBundle("wan");
+    QObject::connect(&wanBundle,&PictureBundle::selected,&wan,&WanEngine::selectWeight);
+    QObject::connect(&wanBundle,&PictureBundle::removed,&wan,&WanEngine::clearWeights); Presentation presentation;
+    studio.setMaxOutput(4096);
+    PictureBundle flux("flux"), flux9("flux9"), z("zimage"), sdxl("sd");
+    PictureSearch pictureSearch;
+    studio.setPort(server.serverPort());
+    QQmlApplicationEngine ui;
+    ui.rootContext()->setContextProperty("studio", &studio);
+    ui.rootContext()->setContextProperty("chatImages",&chatImages);
+    ui.rootContext()->setContextProperty("audioEngine", &audio);
+    ui.rootContext()->setContextProperty("videoEngine", &video);
+    ui.rootContext()->setContextProperty("wanGenerator",&wan);ui.rootContext()->setContextProperty("wanModels",&wanBundle);
+    ui.rootContext()->setContextProperty("presentation", &presentation);
+    ui.rootContext()->setContextProperty("catalog", &catalog);
+    ui.rootContext()->setContextProperty("images", &images);
+    ui.rootContext()->setContextProperty("fluxBundle", &flux);
+    ui.rootContext()->setContextProperty("flux9Bundle", &flux9);
+    ui.rootContext()->setContextProperty("zBundle", &z);
+    ui.rootContext()->setContextProperty("sdxlBundle", &sdxl);
+    ui.rootContext()->setContextProperty("pictureSearch", &pictureSearch);
+    ui.load(QUrl("qrc:/app/Main.qml"));
+    CHECK(ui.rootObjects().size() == 1);
+    auto *win = qobject_cast<QQuickWindow *>(ui.rootObjects().first());
+    CHECK(win && QTest::qWaitForWindowExposed(win));
+    auto *menu = win->findChild<QObject *>("composerTextMenu");
+    CHECK(menu);
+    auto *editor = qobject_cast<QQuickItem *>(menu->property("editor").value<QObject *>());
+    CHECK(editor && editor->width() > 0 && editor->height() > 0);
+    CHECK(waitUntil([&]{return studio.ready();}));
+    if (app.arguments().contains("--acceleration-ui")) {
+        const auto runtime=tmp.filePath("device-fixture");
+        QFile f(runtime);
+        CHECK(f.open(QIODevice::WriteOnly));
+        f.write("#!/bin/sh\n[ \"$1\" = --list-devices ] || exit 7\nprintf 'Available devices:\\n  (none)\\n'\n");
+        f.close();
+        CHECK(f.setPermissions(QFileDevice::ReadOwner|QFileDevice::WriteOwner|QFileDevice::ExeOwner));
+        qputenv("HIKMETGAH_LLAMA_SERVER",runtime.toUtf8());
+        auto *dialog=win->findChild<QObject *>("modelDiscovery");
+        auto *label=win->findChild<QObject *>("accelerationStatus");
+        CHECK(dialog && label);
+        CHECK(QMetaObject::invokeMethod(dialog,"open"));
+        CHECK(waitUntil([&]{return presentation.acceleration().value("state")=="enumerated";}));
+        CHECK(label->property("text").toString().contains("Keine Beschleuniger gemeldet"));
+        CHECK(!presentation.acceleration().value("gpu").toBool());
+        CHECK(!presentation.acceleration().value("npu").toBool());
+        CHECK(label->property("text").toString().contains("Zuletzt geprüft"));
+        const auto firstCheck=presentation.acceleration().value("checkNumber").toULongLong();
+        presentation.probeAcceleration();
+        CHECK(waitUntil([&]{return presentation.acceleration().value("checkNumber").toULongLong()>firstCheck;}));
+        CHECK(label->property("text").toString().contains("#2"));
+
+        QVariant labelResult;
+        const QVariant known(QVariantMap{{"topology","MoE"},{"experts",32},{"activeExperts",4}});
+        CHECK(QMetaObject::invokeMethod(win,"architectureLabel",Q_RETURN_ARG(QVariant,labelResult),Q_ARG(QVariant,known)));
+        CHECK(labelResult.toString().startsWith("MoE") && labelResult.toString().contains("4/32"));
+        const QVariant hint(QVariantMap{{"topologyHint","MoE"},{"declaredParameters",30.0e9},{"declaredActiveParameters",3.0e9}});
+        CHECK(QMetaObject::invokeMethod(win,"architectureLabel",Q_RETURN_ARG(QVariant,labelResult),Q_ARG(QVariant,hint)));
+        CHECK(labelResult.toString().contains("MoE-Hinweis") && labelResult.toString().contains("(Name)"));
+        QVariant moeTone,denseTone,unknownTone;
+        const QVariant dense(QVariantMap{{"topology","Dense"}});
+        CHECK(QMetaObject::invokeMethod(win,"architectureTone",Q_RETURN_ARG(QVariant,moeTone),Q_ARG(QVariant,known)));
+        CHECK(QMetaObject::invokeMethod(win,"architectureTone",Q_RETURN_ARG(QVariant,denseTone),Q_ARG(QVariant,dense)));
+        CHECK(QMetaObject::invokeMethod(win,"architectureTone",Q_RETURN_ARG(QVariant,unknownTone),Q_ARG(QVariant,hint)));
+        CHECK(moeTone!=denseTone && moeTone!=unknownTone && denseTone!=unknownTone);
+        auto *modelMenu=win->findChild<QObject *>("textModelMenu"); CHECK(modelMenu);
+        CHECK(QMetaObject::invokeMethod(modelMenu,"open"));
+        CHECK(waitUntil([&]{return modelMenu->findChildren<QObject *>("architectureBadge").size()>=3;}));
+        QSet<QString> colors;
+        for (auto *badge:modelMenu->findChildren<QObject *>("architectureBadge"))
+            colors.insert(badge->property("tint").value<QColor>().name());
+        CHECK(colors.size()==3);
+        CHECK(modelMenu->findChildren<QObject *>("ramFitBadge").size()>=3);
+        QSet<QString> fitColors;
+        for (const auto &fit:QStringList{"optimal","tight","oversized","unknown"}) {
+            QVariant out;
+            const QVariant input(fit);
+            CHECK(QMetaObject::invokeMethod(win,"fitTone",Q_RETURN_ARG(QVariant,out),Q_ARG(QVariant,input)));
+            fitColors.insert(out.toString());
+        }
+        CHECK(fitColors.size()==4);
+        for (auto *badge:modelMenu->findChildren<QObject *>("ramFitBadge"))
+            CHECK(badge->property("tint").value<QColor>().name()=="#85efad");
+
+
+
+
+        return 0;
+    }
+    if (app.arguments().contains("--host-preview-launch")) {
+        bool failed=false;
+        QObject::connect(&presentation,&Presentation::webPreviewFailed,&app,[&]{failed=true;});
+        CHECK(presentation.showAnimatedPreview("<style>div{background:teal;width:100px;height:100px;animation:a 1s linear infinite alternate}@keyframes a{to{transform:translateX(300px)}}</style><div></div>"));
+        QTest::qWait(2500);
+        CHECK(!failed);
+        std::cout << "Host WebKit preview started from app resources without failure.\n";
+        return 0;
+    }
+    if (app.arguments().contains("--animation-ui")) {
+        auto *orb=win->findChild<QQuickItem *>("workspaceOrb");
+        CHECK(orb && orb->isVisible());
+        CHECK(!orb->property("coding").toBool());
+        const auto angle=orb->property("angle").toDouble();
+        CHECK(waitUntil([&]{return orb->property("angle").toDouble()!=angle;}));
+        studio.setArea("coding");
+        CHECK(orb->property("coding").toBool());
+        win->setProperty("reducedMotion",true);
+        QTest::qWait(100);
+        const auto still=orb->property("angle").toDouble();
+        QTest::qWait(160);
+        CHECK(orb->property("angle").toDouble()==still);
+        win->setProperty("reducedMotion",false);
+        studio.setDraft("Animation fixture");
+        studio.send();
+        CHECK(waitUntil([&]{return studio.busy() && win->findChild<QObject *>("responseActivity");}));
+        auto *activity=win->findChild<QObject *>("responseActivity");
+        CHECK(activity->property("running").toBool());
+        CHECK(waitUntil([&]{return completions==1 && !studio.busy();}));
+        CHECK(!activity->property("running").toBool());
+        CHECK(studio.turns().last().toMap()["content"].toString()=="OK");
+        return 0;
+    }
+    if (app.arguments().contains("--menu-actions")) {
+        auto *open = win->findChild<QObject *>("openLocalFileAction");
+        auto *check = win->findChild<QObject *>("checkLocalServerAction");
+        auto *file = win->findChild<QObject *>("localModelFileDialog");
+        auto *dialog = win->findChild<QObject *>("serverCheckDialog");
+        CHECK(open && check && file && dialog);
+        CHECK(QMetaObject::invokeMethod(open,"triggered"));
+        CHECK(waitUntil([&]{return file->property("visible").toBool();}));
+        CHECK(QMetaObject::invokeMethod(file,"close"));
+        CHECK(QMetaObject::invokeMethod(check,"triggered"));
+        CHECK(waitUntil([&]{return dialog->property("visible").toBool();}));
+        CHECK(waitUntil([&]{return !studio.checkingServer() && studio.ready();}));
+        auto *label = win->findChild<QObject *>("serverCheckStatus");
+        CHECK(label && label->property("text").toString().contains("erreichbar"));
+        return 0;
+    }
+    studio.setArea("coding");
+    QGuiApplication::clipboard()->setText("Clipboard fixture");
+    QTest::mouseClick(win, Qt::LeftButton, Qt::NoModifier, centerOf(editor));
+    CHECK(editor->hasActiveFocus());
+    if (app.arguments().contains("--right-click")) {
+        QTest::mouseClick(win, Qt::RightButton, Qt::NoModifier, centerOf(editor));
+        CHECK(waitUntil([&]{ return menu->property("visible").toBool(); }));
+        auto *paste = menu->findChild<QQuickItem *>("pasteTextMenuItem");
+        CHECK(paste && paste->isVisible() && paste->isEnabled());
+        QTest::mouseClick(win, Qt::LeftButton, Qt::NoModifier, centerOf(paste));
+        CHECK(waitUntil([&]{ return studio.draft()=="Clipboard fixture"; }));
+    } else {
+        studio.setDraft("First line");
+        QTest::keyClick(win, Qt::Key_Return, Qt::ShiftModifier);
+        CHECK(studio.draft().contains('\n') && completions == 0);
+        QTest::keyClick(win, Qt::Key_Return);
+        CHECK(waitUntil([&]{ return completions == 1 && !studio.busy(); }));
+        CHECK(studio.turns().last().toMap()["content"].toString() == "OK");
+        QTest::mouseClick(win, Qt::LeftButton, Qt::NoModifier, centerOf(editor));
+        studio.setDraft("Second prompt");
+        QTest::keyClick(win, Qt::Key_Enter, Qt::KeypadModifier);
+        CHECK(waitUntil([&]{ return completions == 2 && !studio.busy(); }));
+        CHECK(studio.draft().isEmpty());
+    }
+    return 0;
+}

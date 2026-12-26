@@ -1,0 +1,117 @@
+#include "catalog.h"
+#include <QCoreApplication>
+#include <QJsonObject>
+#include <QTemporaryDir>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QtGlobal>
+#include <iostream>
+
+#define CHECK(expr) do { if (!(expr)) { std::cerr << "Failed at line " << __LINE__ << ": " #expr << '\n'; return 1; } } while (false)
+
+static QJsonObject file(const char *path, qint64 size) {
+    return {{"path", QString::fromUtf8(path)}, {"size", QJsonValue(size)},
+        {"lfs", QJsonObject{{"oid", QString(64, 'a')}}}};
+}
+int main(int argc, char **argv) {
+    QCoreApplication app(argc, argv);
+    const QJsonArray rows{
+        file("UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf", 9111111111LL),
+        file("UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf", 12000000000LL),
+        file("UD-Q6_K/Qwen4-35B-A3B-UD-Q6_K-00002-of-00003.gguf", 9100000000LL),
+        file("Qwen4-35B-Q2_K.gguf", 10500000000LL),
+        file("mmproj-F16.gguf", 900000000LL),
+        file("MTP/mtp-Qwen4-35B-A3B-Q4_K.gguf", 1580000000LL),
+        file("MTP/dflash-Qwen4-35B-A3B-Q4_K_M.gguf", 240000000LL),
+        file("mtp-Qwen4-35B-A3B-Q8_0.gguf", 2010000000LL),
+        file("dflash-Qwen4-35B-A3B-Q8_0.gguf", 430000000LL),
+        file("Draft/second.gguf", 12345678LL),
+        file("../bad.gguf", 1000000000LL),
+        file("dupe-00001-of-00002.gguf", 100LL),
+        file("dupe-00001-of-00002.gguf", 100LL),
+        file("dupe-00002-of-00002.gguf", 100LL)
+    };
+    const auto list = Catalog::variants(rows, "unsloth/Qwen4-35B-A3B-GGUF", "main");
+    CHECK(list.size() == 2);
+    int seen = 0;
+    for (const auto &entry : list) {
+        const auto row = entry.toMap();
+        if (row["name"].toString() == "Qwen4-35B-A3B-UD-Q4_K_XL") {
+            CHECK(row["count"].toInt() == 2 && row["bytes"].toLongLong() == 21111111111LL);
+            const auto parts = row["parts"].toList();
+            CHECK(parts.size() == 2);
+            CHECK(parts.first().toMap()["name"].toString().endsWith("00001-of-00002.gguf"));
+            CHECK(parts.last().toMap()["name"].toString().endsWith("00002-of-00002.gguf"));
+            ++seen;
+        }
+    }
+    CHECK(seen == 1);
+    CHECK(Catalog::codingModel("unsloth/DeepSeek-Coder-V2-Lite-Instruct-GGUF", {}));
+    CHECK(Catalog::codingModel("publisher/General-8B", QJsonArray{"text-to-code"}));
+    CHECK(!Catalog::codingModel("author/Codec-Tokenizer", QJsonArray{"codecs"}));
+    CHECK(Catalog::ramFit(23000000000LL, 16LL * 1073741824) == "oversized");
+    CHECK(Catalog::ramFit(7000000000LL, 16LL * 1073741824) == "optimal");
+    CHECK(Catalog::ramFit(1000000000LL, 16LL * 1073741824) == "light");
+    CHECK(Catalog::ramFit(491000000LL, qint64(3.8 * 1073741824.0)) == "oversized");
+    CHECK(Catalog::ramFit(491000000LL, 4LL * 1073741824) == "tight");
+    CHECK(Catalog::ramFit(491000000LL, 6LL * 1073741824) == "optimal");
+    CHECK(Catalog::ramFit(7000000000LL, 6LL * 1073741824) == "oversized");
+    CHECK(Catalog::hubMetadata(QJsonObject{{"gguf", QJsonObject{{"architecture", "test-moe"}}}})["topology"].toString() == "MoE");
+    CHECK(Catalog::hubMetadata(QJsonObject{{"tags", QJsonArray{"dense"}}})["topology"].toString() == "Dense");
+    CHECK(Catalog::hubMetadata(QJsonObject{{"id", "example/Unknown-A3B"}})["topology"].toString().isEmpty());
+    CHECK(Catalog::hubMetadata(QJsonObject{{"tags", QJsonArray{"moe", "dense"}}})["topology"].toString().isEmpty());
+    CHECK(Catalog::hubMetadata(QJsonObject{{"config", QJsonObject{{"architectures", QJsonArray{"ExampleMoeForCausalLM"}}}}})["topology"].toString() == "MoE");
+    CHECK(Catalog::hubMetadata(QJsonObject{{"gguf", QJsonObject{{"total", 30000000}}}})["parameters"].toLongLong() == 0);
+    const auto hint = Catalog::hubMetadata(QJsonObject{{"id", "example/Neutral-30B-A3B-GGUF"}});
+    CHECK(hint["topology"].toString().isEmpty() && hint["topologyHint"].toString() == "MoE");
+    CHECK(hint["declaredParameters"].toDouble() == 30e9 && hint["declaredActiveParameters"].toDouble() == 3e9);
+    CHECK(Catalog::hubMetadata(QJsonObject{{"id", "example/Neutral-30B-A3B"}, {"tags", QJsonArray{"dense"}}})["topologyHint"].toString().isEmpty());
+    CHECK(Catalog::hubMetadata(QJsonObject{{"id", "example/Neutral-3B-A30B"}})["topologyHint"].toString().isEmpty());
+    CHECK(Catalog::hubMetadata(QJsonObject{{"id", "example/Neutral-MoE"}})["topologyHint"].toString() == "MoE");
+    CHECK(Catalog::hubMetadata(QJsonObject{{"gguf", QJsonObject{{"arch", "sample-moe"}}}})["topology"].toString() == "MoE");
+    CHECK(Catalog::hubMetadata(QJsonObject{{"gguf", QJsonObject{{"architecture", "qwen3"}}}})["topology"].toString() == "Dense");
+    CHECK(Catalog::hubMetadata(QJsonObject{{"gguf", QJsonObject{{"architecture", "qwen3moe"}}}})["topology"].toString() == "MoE");
+    QTemporaryDir tmp;
+    CHECK(tmp.isValid());
+    CHECK(QDir(tmp.path()).mkdir("models"));
+    const QString first = tmp.filePath("models/Test-00001-of-00002.gguf");
+    const QString second = tmp.filePath("models/Test-00002-of-00002.gguf");
+    const QString unrelated = tmp.filePath("models/keep.txt");
+    for (const auto &path : {first, second, unrelated}) {
+        QFile f(path);
+        CHECK(f.open(QIODevice::WriteOnly));
+        CHECK(f.write("GGUFfixture") == 11);
+    }
+    qputenv("HIKMETGAH_LINUX_DATA_DIR", tmp.path().toUtf8());
+    Catalog catalog;
+    CHECK(catalog.installed().size() == 1);
+    CHECK(catalog.remove(first));
+    CHECK(catalog.installed().isEmpty() && !QFileInfo::exists(first) && !QFileInfo::exists(second) && QFileInfo::exists(unrelated));
+    // Minimal synthetic GGUF headers: no actual model weights.
+    auto writeHeader = [&](const QString &name, quint64 experts, bool activePresent) {
+        QByteArray bytes("GGUF");
+        auto put = [&](quint64 n, int size) { for (int i=0;i<size;++i) bytes.append(char((n >> (8*i)) & 255)); };
+        auto str = [&](QByteArray value) { put(value.size(),8); bytes.append(value); };
+        put(3,4); put(0,8); put(activePresent ? 3 : 2,8);
+        str("general.architecture"); put(8,4); str("neutral");
+        str("neutral.expert_count"); put(4,4); put(experts,4);
+        if (activePresent) { str("neutral.expert_used_count"); put(4,4); put(2,4); }
+        QFile f(tmp.filePath("models/"+name+".gguf"));
+        return f.open(QIODevice::WriteOnly) && f.write(bytes)==bytes.size();
+    };
+    CHECK(writeHeader("Neutral-MoE",8,false));
+    CHECK(writeHeader("Neutral-30B-A3B",0,false));
+    CHECK(writeHeader("Neutral-8B-A2B",8,true));
+    const auto installed = catalog.installed();
+    CHECK(installed.size()==3);
+    for(const auto &entry : installed) {
+        const auto m=entry.toMap(); const auto name=m["name"].toString();
+        if (name=="Neutral-MoE") CHECK(m["topology"].toString()=="MoE" && m["experts"].toInt()==8 && !m.contains("activeExperts"));
+        if (name=="Neutral-30B-A3B") CHECK(m["topology"].toString()=="Dense" && !m.contains("topologyHint"));
+        if (name=="Neutral-8B-A2B") CHECK(m["topology"].toString()=="MoE" && m["activeExperts"].toInt()==2 && m["declaredActiveParameters"].toDouble()==2e9);
+    }
+
+
+    return 0;
+}
