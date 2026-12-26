@@ -24,7 +24,7 @@ The release application is built for Apple Silicon; download the verified Mac pa
 
 - Separate Chat and Coding workspaces, model management, audio transcription and locally processed attachments.
 - Chat images: create, edit with references, style transfer, copy/save and upscale. On Mac, Qwen can help formulate image prompts and FLUX runs locally in ComfyUI. Linux currently uses explicit workflow selection and image-intent recognition; the Mac prompt planner and Wild Africa LoRA are not yet fully ported.
-- Mac 1.3.8 launched on real M4 hardware; existing chat history and workflow controls preserved. Linux AppImage and installer passed 18 automated tests in Debian 13, including a local ComfyUI API fixture. Real Omarchy/CachyOS compatibility and GPU rendering still need target-device tests. No OpenClaw integration is available.
+- Mac 1.3.8 launched on real M4 hardware; existing chat history and workflow controls preserved. Linux AppImage and installer passed 18 automated tests in Debian 13, including a local ComfyUI API fixture. The owner reports the Linux app starts on a ThinkPad T490 running Omarchy. Actual Linux GPU rendering, CachyOS and broader distribution compatibility remain unverified. No OpenClaw integration is available.
 - Model memory fit, speed, and GPU support depend on hardware, quantization and runtime. Old CPUs may be slow. The app does not promise complete Mac/Linux feature parity.
 
 ## Development and distribution
@@ -33,4 +33,4 @@ The release application is built for Apple Silicon; download the verified Mac pa
 - [Third-party dependency and release checklist](THIRD_PARTY.md)
 - No model weights, user chats, credentials, personal configuration or application binaries in this source branch.
 
-The project's own source code is licensed under the [MIT License](LICENSE). Third-party components, artwork and model weights retain their respective terms. This candidate remains private until device tests, dependency notices and the privacy review of repository history are complete.
+The project's own source code is licensed under the [MIT License](LICENSE). Third-party components, artwork and model weights retain their respective terms. The initial source preview has a clean commit history. Binary release packages remain subject to a separate third-party notice and redistribution review.

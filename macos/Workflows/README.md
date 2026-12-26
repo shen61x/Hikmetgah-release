@@ -13,3 +13,7 @@ Für den Node-Editor ist auch `FLUX2-Klein-Q4-Multi-Reference.api.json` vorhande
 
 ## Style Transfer (1.3.5)
 ComfyUI → FLUX.2 Klein – Style Transfer. Ausgangsbild auswählen, Stil angeben (Ölgemälde, Aquarell, Bleistift, Anime, Comic, Ausmalbild, eigener Stil oder Stilbild), Auflösung wählen und ausführen. Für Stil aus Bild 2 zusätzlich ein Stilbild wählen. Mit 16 GB zunächst 512 wählen. Das Modell versucht Motiv und Komposition zu bewahren, kann aber Details ändern. Export erzeugt eine neue Datei.
+
+## Attribution
+
+Adapted workflow examples: [Comfy Org workflow templates](https://github.com/Comfy-Org/workflow_templates), MIT License, copyright (c) 2023-present Comfy Org. See the accompanying [upstream license](LICENSE-ComfyOrg).
