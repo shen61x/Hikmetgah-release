@@ -10,7 +10,7 @@ Chat, coding, audio transcription and chat-integrated image generation/editing. 
 
 ### Linux (native source installer)
 
-Download and extract the [Linux 1.3.10 preview source installation package](https://github.com/shen61x/Hikmetgah-release/releases/tag/v1.3.10-linux-preview). With your distribution's Qt 6.8+ development dependencies installed, run once in the extracted folder:
+Download and extract the [Linux 1.3.11 preview source installation package](https://github.com/shen61x/Hikmetgah-release/archive/refs/heads/v1.3.11-linux-preview.zip). With your distribution's Qt 6.8+ development dependencies installed, run once in the extracted folder:
 
 ```bash
 bash install-linux.sh
@@ -22,7 +22,13 @@ Hikmetgâh then appears in your application launcher with its icon. If build dep
 
 Download and extract the [Mac ZIP](https://github.com/shen61x/Hikmetgah-release/releases/tag/v1.3.9-preview) and move Hikmetgâh.app to Applications. This preview is ad hoc signed, not notarized. The two optional scripts install local ComfyUI/FLUX and Real-ESRGAN directly from pinned upstream sources rather than bundling them. [Mac setup instructions](macos/README-MAC-INSTALL.md).
 
-## Status: macOS 1.3.9 preview / Linux 1.3.10 preview
+## Linux 1.3.11 preview
+
+- Responsive tiling layout; compact Chat/Coding/Audio tabs and collapsible sidebar.
+- Detect existing llama.cpp engines, select one manually, or explicitly install the verified CPU runtime without sudo from the model menu. Existing models and chats stay intact.
+- [Linux 1.3.11 test report](TESTSTATUS-1.3.11-linux.md).
+
+## Status: macOS 1.3.9 preview / Linux 1.3.11 preview
 
 - Linux: **Image models** in Chat, explicit FLUX setup, separate persistent text/image/audio download folders, and a clearer model selector including Qwen3.5 architecture recognition. [Linux test report](TESTSTATUS-1.3.10-linux.md).
 
