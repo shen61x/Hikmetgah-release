@@ -11,6 +11,8 @@
 #include <QElapsedTimer>
 #include <QUrl>
 #include <functional>
+#include <memory>
+#include <QTemporaryDir>
 
 class QNetworkReply;
 
@@ -36,6 +38,10 @@ class Desktop final : public QObject {
     Q_PROPERTY(bool ownsServer READ ownsServer NOTIFY changed)
     Q_PROPERTY(bool modelTransition READ modelTransition NOTIFY changed)
     Q_PROPERTY(bool mtpActive READ mtpActive NOTIFY changed)
+    Q_PROPERTY(QString runtimePath READ runtimePath NOTIFY changed)
+    Q_PROPERTY(QString runtimeInstallStatus READ runtimeInstallStatus NOTIFY changed)
+    Q_PROPERTY(QString runtimeInstallLog READ runtimeInstallLog NOTIFY changed)
+    Q_PROPERTY(bool runtimeInstalling READ runtimeInstalling NOTIFY changed)
     Q_PROPERTY(int port READ port WRITE setPort NOTIFY changed)
     Q_PROPERTY(int contextSize READ contextSize WRITE setContextSize NOTIFY changed)
     Q_PROPERTY(int maxOutput READ maxOutput WRITE setMaxOutput NOTIFY changed)
@@ -62,6 +68,10 @@ public:
     bool modelTransition() const { return stopping_ || status_ == "starting"; }
     bool mtpActive() const { return mtpRequested_ && ready_ && ownsServer(); }
     bool ownsServer() const { return server_.state() != QProcess::NotRunning; }
+    QString runtimePath() const;
+    QString runtimeInstallStatus() const { return runtimeInstallStatus_; }
+    QString runtimeInstallLog() const { return runtimeInstallLog_; }
+    bool runtimeInstalling() const { return runtimeInstalling_; }
     int port() const { return port_; }
     int contextSize() const { return context_; }
     int maxOutput() const { return maxOutput_; }
@@ -86,6 +96,10 @@ public:
     Q_INVOKABLE void removeAttachment(int index);
     Q_INVOKABLE void probe();
     Q_INVOKABLE void startServer();
+    Q_INVOKABLE bool selectRuntime(const QUrl &file);
+    Q_INVOKABLE void resetRuntime();
+    Q_INVOKABLE void installRuntime();
+    Q_INVOKABLE void cancelRuntimeInstall();
     Q_INVOKABLE void stopServer();
     Q_INVOKABLE void send();
     Q_INVOKABLE void cancel();
@@ -116,7 +130,11 @@ private:
     void launchModelProcess(bool mtp);
     QNetworkAccessManager net_;
     QPointer<QNetworkReply> reply_, probe_, preflight_;
-    QProcess server_;
+    QProcess server_, runtimeInstaller_;
+    std::unique_ptr<QTemporaryDir> runtimeTemp_;
+    QString runtimeOverride_, runtimeInstallStatus_, runtimeInstallLog_;
+    bool runtimeInstalling_ = false, runtimeCancelled_ = false;
+    void finishRuntimeInstall(bool ok);
     QJsonArray history_;
     QHash<QString, QString> selected_, drafts_, reasons_, areaModels_;
     QHash<QString, QJsonArray> pendingFiles_;
