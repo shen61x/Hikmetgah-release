@@ -10,7 +10,7 @@ Vorhandene Dateien werden nicht automatisch verschoben oder gelöscht.
 
 ## Linux installieren
 
-Das [Linux 1.3.10 Preview herunterladen](https://github.com/shen61x/Hikmetgah-release/releases/tag/v1.3.10-linux-preview) entpacken. Falls die benötigten Systempakete installiert sind, einmal im entpackten Ordner ausführen:
+Das [Linux 1.3.11 Preview herunterladen](https://github.com/shen61x/Hikmetgah-release/archive/refs/heads/v1.3.11-linux-preview.zip) entpacken. Falls die benötigten Systempakete installiert sind, einmal im entpackten Ordner ausführen:
 
 ```bash
 bash install-linux.sh
@@ -22,8 +22,12 @@ Die App erscheint danach im Anwendungsmenü. Fehlende Abhängigkeiten erklärt d
 
 [Mac-ZIP](https://github.com/shen61x/Hikmetgah-release/releases/tag/v1.3.9-preview) entpacken und Hikmetgâh.app nach Programme ziehen. Apple Silicon; ad hoc signierte, noch nicht notarisierte Vorschau. Die optionalen Setup-Skripte beziehen FLUX/ComfyUI und Real-ESRGAN direkt von den jeweiligen Anbietern. [Anleitung](macos/README-MAC-INSTALL.md).
 
-## macOS 1.3.9 Preview / Linux 1.3.10 Preview
+## macOS 1.3.9 Preview / Linux 1.3.11 Preview
 
 Mac auf dem M4 gestartet und externer Upscale getestet. Linux-Nativinstaller und 19/19 Tests auf Debian 13 mit Qt 6.8.2 bestanden. Der Besitzer meldet einen erfolgreichen Start des früheren privaten AppImage auf einem T490 mit Omarchy; der neue Native-Installer und echte GPU-Inferenz auf Omarchy/CachyOS müssen noch getestet werden. Es gibt keine öffentliche AppImage-Datei dieser Version. Alle Bildfunktionen bleiben lokal, teilweise bestehen Mac-/Linux-Unterschiede. Keine Modellgewichte in den Veröffentlichungspaketen.
 
 Eigener Quellcode: [MIT-Lizenz](LICENSE). Fremde Bibliotheken und Modelle behalten ihre jeweiligen Lizenzen. [Drittanbieterhinweise](THIRD_PARTY.md) und [Linux-Abhängigkeiten](THIRD-PARTY-NOTICES.md).
+
+## Linux 1.3.11 Preview
+
+Tiling-Layout, kompakte ausklappbare Sidebar, automatische llama.cpp-Erkennung und optionaler CPU-Engine-Installer im Modellmenü. Modelle und Chats bleiben erhalten. [Testbericht](TESTSTATUS-1.3.11-linux.md).
