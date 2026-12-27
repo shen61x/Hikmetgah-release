@@ -17,6 +17,7 @@
 #include <QStandardPaths>
 #include <QStringDecoder>
 #include <QTimer>
+#include <QTemporaryDir>
 #include <QUuid>
 #include <linux/prctl.h>
 #include <sys/prctl.h>
@@ -41,6 +42,20 @@ Desktop::Desktop(QObject *parent) : QObject(parent) {
     storage_ = (!override.isEmpty() && QDir::isAbsolutePath(override) ? override
         : QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)) + "/workspace.json";
     restore();
+    runtimeInstaller_.setProcessChannelMode(QProcess::MergedChannels);
+    const pid_t runtimeParent = getpid();
+    runtimeInstaller_.setChildProcessModifier([runtimeParent] {
+        if (setsid() < 0 || prctl(PR_SET_PDEATHSIG, SIGTERM) != 0 || getppid() != runtimeParent) _exit(125);
+    });
+    connect(&runtimeInstaller_, &QProcess::readyReadStandardOutput, this, [this] {
+        runtimeInstallLog_ = (runtimeInstallLog_ + QString::fromUtf8(runtimeInstaller_.readAllStandardOutput())).right(4000);
+        emit changed();
+    });
+    connect(&runtimeInstaller_, qOverload<int,QProcess::ExitStatus>(&QProcess::finished), this,
+        [this](int code,QProcess::ExitStatus status){finishRuntimeInstall(code==0&&status==QProcess::NormalExit);});
+    connect(&runtimeInstaller_, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error){
+        if(error==QProcess::FailedToStart) {runtimeInstallLog_=runtimeInstaller_.errorString();finishRuntimeInstall(false);}
+    });
     server_.setProcessChannelMode(QProcess::SeparateChannels);
     server_.setStandardOutputFile(QProcess::nullDevice());
     server_.setStandardErrorFile(QProcess::nullDevice());
@@ -82,6 +97,12 @@ Desktop::Desktop(QObject *parent) : QObject(parent) {
     }
 }
 Desktop::~Desktop() {
+    disconnect(&runtimeInstaller_, nullptr, this, nullptr);
+    if(runtimeInstaller_.state()!=QProcess::NotRunning) {
+        const auto pid=runtimeInstaller_.processId();
+        if(pid>0) kill(-pid,SIGTERM);
+        if(!runtimeInstaller_.waitForFinished(700)) {if(pid>0) kill(-pid,SIGKILL); runtimeInstaller_.waitForFinished(700);}
+    }
     if (reply_) disconnect(reply_, nullptr, this, nullptr);
     if (preflight_) disconnect(preflight_, nullptr, this, nullptr);
     if (probe_) disconnect(probe_, nullptr, this, nullptr);
@@ -95,6 +116,8 @@ void Desktop::restore() {
     QFile f(storage_);
     if (!f.open(QIODevice::ReadOnly) || f.size() > 24 * 1024 * 1024) return;
     const auto root = QJsonDocument::fromJson(f.readAll()).object();
+    runtimeOverride_=root["runtimeOverride"].toString();
+    RuntimePath::manualOverride()=runtimeOverride_;
     history_ = root["history"].toArray();
     readMap(root["selected"], selected_);
     readMap(root["reasoning"], reasons_);
@@ -119,7 +142,7 @@ void Desktop::save() const {
     f.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
     f.write(QJsonDocument(QJsonObject{{"history", history_}, {"selected", mapToJson(selected_)},
         {"reasoning", mapToJson(reasons_)}, {"areaModels", mapToJson(areaModels_)}, {"modelPath", modelPath_}, {"language", language_},
-        {"port", port_}, {"context", context_}, {"maxOutput", maxOutput_}}).toJson(QJsonDocument::Compact));
+        {"port", port_}, {"context", context_}, {"maxOutput", maxOutput_}, {"runtimeOverride",runtimeOverride_}}).toJson(QJsonDocument::Compact));
     f.commit();
 }
 QString Desktop::modelName() const {
@@ -377,9 +400,47 @@ void Desktop::probe() {
         p->deleteLater(); emit changed(); emit probeChanged();
     });
 }
+QString Desktop::runtimePath() const {
+    const auto p=RuntimePath::selected(); return RuntimePath::usable(p)?p:QString{};
+}
+bool Desktop::selectRuntime(const QUrl &file) {
+    if(ownsServer()||busy()||modelTransition()||runtimeInstalling()||!file.isLocalFile())return false;
+    const QFileInfo info(file.toLocalFile());
+    if(!RuntimePath::usable(info.absoluteFilePath())||!QStringList{"llama-server","llama-server-offline"}.contains(info.fileName()))return false;
+    runtimeOverride_=info.absoluteFilePath();RuntimePath::manualOverride()=runtimeOverride_;save();emit changed();return true;
+}
+void Desktop::resetRuntime() {
+    if(ownsServer()||busy()||modelTransition()||runtimeInstalling())return;
+    runtimeOverride_.clear();RuntimePath::manualOverride().clear();save();emit changed();
+}
+void Desktop::installRuntime() {
+    if(ownsServer()||busy()||modelTransition()||runtimeInstalling()||!runtimePath().isEmpty())return;
+    runtimeInstallStatus_="failed";runtimeInstallLog_.clear();runtimeCancelled_=false;
+    const auto bash=QStandardPaths::findExecutable("bash");
+    if(bash.isEmpty()){runtimeInstallLog_="bash fehlt";emit changed();return;}
+    runtimeTemp_=std::make_unique<QTemporaryDir>();
+    if(!runtimeTemp_->isValid()){runtimeInstallLog_="Temporärer Ordner nicht verfügbar";emit changed();return;}
+    const auto root=runtimeTemp_->path();
+    if(!QDir().mkpath(root+"/linux/packaging") || !QFile::copy(":/install-engines.sh",root+"/install-engines.sh") ||
+       !QFile::copy(":/packaging/build-llama-runtime.sh",root+"/linux/packaging/build-llama-runtime.sh")) {
+        runtimeInstallLog_="Installationsressourcen fehlen";runtimeTemp_.reset();emit changed();return;
+    }
+    runtimeInstalling_=true;runtimeInstallStatus_="installing";emit changed();
+    runtimeInstaller_.start(bash,{root+"/install-engines.sh","llama"});
+}
+void Desktop::cancelRuntimeInstall() {
+    if(!runtimeInstalling_)return;
+    runtimeCancelled_=true;const auto pid=runtimeInstaller_.processId();if(pid>0) kill(-pid,SIGTERM);
+    QTimer::singleShot(2500,this,[this,pid]{if(runtimeInstalling_&&pid>0&&runtimeInstaller_.processId()==pid)kill(-pid,SIGKILL);});
+}
+void Desktop::finishRuntimeInstall(bool ok) {
+    runtimeInstallLog_=(runtimeInstallLog_+QString::fromUtf8(runtimeInstaller_.readAllStandardOutput())).right(4000);
+    runtimeInstalling_=false;runtimeInstallStatus_=runtimeCancelled_?"cancelled":ok&&!runtimePath().isEmpty()?"ready":"failed";
+    runtimeTemp_.reset();emit changed();
+}
 void Desktop::startServer() {
-    if (ownsServer() || busy() || ready_ || stopping_) return;
-    auto runtime = RuntimePath::selected();
+    if (ownsServer() || busy() || ready_ || stopping_ || runtimeInstalling()) return;
+    auto runtime = runtimePath();
     if (!QDir::isAbsolutePath(runtime) || !QFileInfo(runtime).isExecutable()) { setStatus("runtimeMissing"); return; }
     if (!QFileInfo(modelPath_).isReadable()) { setStatus("modelMissing"); return; }
     clearProbe();
