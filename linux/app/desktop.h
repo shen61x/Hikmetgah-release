@@ -13,6 +13,7 @@
 #include <functional>
 #include <memory>
 #include <QTemporaryDir>
+#include <QFile>
 
 class QNetworkReply;
 
@@ -39,6 +40,9 @@ class Desktop final : public QObject {
     Q_PROPERTY(bool modelTransition READ modelTransition NOTIFY changed)
     Q_PROPERTY(bool mtpActive READ mtpActive NOTIFY changed)
     Q_PROPERTY(QString runtimePath READ runtimePath NOTIFY changed)
+    Q_PROPERTY(QString executionMode READ executionMode NOTIFY changed)
+    Q_PROPERTY(QString serverErrorDetails READ serverErrorDetails NOTIFY changed)
+    Q_PROPERTY(bool serverLogAvailable READ serverLogAvailable NOTIFY changed)
     Q_PROPERTY(QString runtimeInstallStatus READ runtimeInstallStatus NOTIFY changed)
     Q_PROPERTY(QString runtimeInstallLog READ runtimeInstallLog NOTIFY changed)
     Q_PROPERTY(bool runtimeInstalling READ runtimeInstalling NOTIFY changed)
@@ -69,6 +73,10 @@ public:
     bool mtpActive() const { return mtpRequested_ && ready_ && ownsServer(); }
     bool ownsServer() const { return server_.state() != QProcess::NotRunning; }
     QString runtimePath() const;
+    QString executionMode() const { return ready_ ? (ownsServer() ? executionMode_ : QStringLiteral("external")) : QString{}; }
+    QString serverErrorDetails() const;
+    bool serverLogAvailable() const;
+    Q_INVOKABLE bool openServerLog() const;
     QString runtimeInstallStatus() const { return runtimeInstallStatus_; }
     QString runtimeInstallLog() const { return runtimeInstallLog_; }
     bool runtimeInstalling() const { return runtimeInstalling_; }
@@ -128,9 +136,18 @@ private:
     void stopOwnedProcess();
     void clearProbe();
     void launchModelProcess(bool mtp);
+    QString serverLogPath() const;
+    bool prepareServerLog();
+    void drainServerOutput();
+    void writeServerLog(const QByteArray &bytes);
+    void closeServerLog();
+    void refreshExecutionMode();
     QNetworkAccessManager net_;
     QPointer<QNetworkReply> reply_, probe_, preflight_;
     QProcess server_, runtimeInstaller_;
+    QFile serverLog_;
+    QByteArray serverLogTail_;
+    QString serverLogError_, executionMode_ = "unknown";
     std::unique_ptr<QTemporaryDir> runtimeTemp_;
     QString runtimeOverride_, runtimeInstallStatus_, runtimeInstallLog_;
     bool runtimeInstalling_ = false, runtimeCancelled_ = false;

@@ -1,8 +1,13 @@
 #include "desktop.h"
 #include "runtimepath.h"
+#include "executionmode.h"
 #include "modelinfo.h"
 
 #include <QClipboard>
+#include <QDesktopServices>
+#include <QRegularExpression>
+#include <fcntl.h>
+#include <sys/stat.h>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -56,15 +61,19 @@ Desktop::Desktop(QObject *parent) : QObject(parent) {
     connect(&runtimeInstaller_, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error){
         if(error==QProcess::FailedToStart) {runtimeInstallLog_=runtimeInstaller_.errorString();finishRuntimeInstall(false);}
     });
-    server_.setProcessChannelMode(QProcess::SeparateChannels);
-    server_.setStandardOutputFile(QProcess::nullDevice());
-    server_.setStandardErrorFile(QProcess::nullDevice());
+    server_.setProcessChannelMode(QProcess::MergedChannels);
+    connect(&server_, &QProcess::readyReadStandardOutput, this, &Desktop::drainServerOutput);
     const pid_t parentId = getpid();
     server_.setChildProcessModifier([parentId] {
         if (prctl(PR_SET_PDEATHSIG, SIGTERM) != 0 || getppid() != parentId) _exit(125);
     });
     connect(&server_, &QProcess::errorOccurred, this, [this](QProcess::ProcessError) {
-        if (!stopping_) setStatus("serverError");
+        if (!stopping_) {
+            drainServerOutput();
+            writeServerLog((server_.errorString() + "\n").toUtf8());
+            closeServerLog();
+            setStatus("serverError");
+        }
     });
     connect(&server_, &QProcess::started, this, [this] {
         QTimer::singleShot(100, this, &Desktop::probe);
@@ -72,10 +81,14 @@ Desktop::Desktop(QObject *parent) : QObject(parent) {
     connect(&server_, qOverload<int, QProcess::ExitStatus>(&QProcess::finished),
             this, [this](int code, QProcess::ExitStatus result) {
         const bool intended = stopping_;
+        const bool startupFailed = !intended && !ready_;
+        drainServerOutput();
+        closeServerLog();
         const bool retryWithoutMtp = !intended && !ready_ && mtpRequested_ && !launchRuntime_.isEmpty();
         stopping_ = false;
         mtpRequested_ = false;
         ready_ = false;
+        executionMode_ = "unknown";
         activeModel_.clear();
         const auto next = queuedModel_;
         queuedModel_.clear();
@@ -86,7 +99,7 @@ Desktop::Desktop(QObject *parent) : QObject(parent) {
             return;
         }
         if (retryWithoutMtp) { launchModelProcess(false); return; }
-        setStatus(!intended && code != 0 && result == QProcess::NormalExit ? "serverError" : "offline");
+        setStatus(!intended && (startupFailed || code != 0 || result == QProcess::CrashExit) ? "serverError" : "offline");
     });
     if (!QCoreApplication::arguments().contains("--smoke")) {
         auto *timer = new QTimer(this);
@@ -383,7 +396,13 @@ QNetworkRequest Desktop::request(const QString &path) const {
     req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
     return req;
 }
+void Desktop::refreshExecutionMode() {
+    if (!ready_ || !ownsServer() || stopping_) return;
+    const auto next = ExecutionMode::inspect(server_.processId(), serverLogTail_);
+    if (next != executionMode_) { executionMode_ = next; emit changed(); }
+}
 void Desktop::probe() {
+    refreshExecutionMode();
     if (busy() || probe_ || stopping_ || (status_ == "starting" && !ownsServer())) return;
     auto req = request("/v1/models");
     req.setTransferTimeout(1600);
@@ -394,7 +413,11 @@ void Desktop::probe() {
         const auto names = QJsonDocument::fromJson(p->readAll()).object()["data"].toArray();
         const QString name = names.isEmpty() ? QString{} : names.first().toObject()["id"].toString();
         ready_ = p->error() == QNetworkReply::NoError && !name.isEmpty();
-        if (ready_) activeModel_ = name;
+        if (ready_) {
+            activeModel_ = name;
+            // Startup diagnostics end before inference; never persist chat-time engine output.
+            if (ownsServer()) { drainServerOutput(); closeServerLog(); refreshExecutionMode(); }
+        }
         if (status_ == "offline" || status_ == "ready" || status_ == "starting")
             status_ = ready_ ? "ready" : (ownsServer() ? "starting" : "offline");
         p->deleteLater(); emit changed(); emit probeChanged();
@@ -451,29 +474,93 @@ void Desktop::startServer() {
     launchArguments_ = QStringList{"-m", model, "--ctx-size", QString::number(context_), "--host",
         "127.0.0.1", "--port", QString::number(port_), "--jinja"};
     setStatus("starting");
-    auto *watcher = new QFutureWatcher<bool>(this);
-    connect(watcher, &QFutureWatcher<bool>::finished, this, [this, watcher, generation] {
+    using Capabilities = QPair<QStringList, bool>;
+    auto *watcher = new QFutureWatcher<Capabilities>(this);
+    connect(watcher, &QFutureWatcher<Capabilities>::finished, this, [this, watcher, generation] {
         const auto supported = watcher->result();
         watcher->deleteLater();
-        if (generation == serverGeneration_ && !stopping_ && !ownsServer() && status_ == "starting")
-            launchModelProcess(supported);
+        if (generation == serverGeneration_ && !stopping_ && !ownsServer() && status_ == "starting") {
+            launchArguments_ += supported.first;
+            launchModelProcess(supported.second);
+        }
     });
-    watcher->setFuture(QtConcurrent::run([model, runtime] {
-        if (!LinuxModelInfo::inspect(model).embeddedMtp) return false;
+    watcher->setFuture(QtConcurrent::run([model, runtime]() -> Capabilities {
         QProcess help;
         help.setProcessChannelMode(QProcess::MergedChannels);
         help.start(runtime, {"--help"}, QIODevice::ReadOnly);
         if (!help.waitForFinished(1800) || help.exitStatus() != QProcess::NormalExit || help.exitCode() != 0) {
-            help.kill(); help.waitForFinished(250); return false;
+            help.kill(); help.waitForFinished(250); return {};
         }
-        const auto options = help.read(256 * 1024);
-        return options.contains("--spec-type") && options.contains("draft-mtp") && options.contains("--spec-draft-n-max");
+        const auto options = QString::fromUtf8(help.read(256 * 1024));
+        auto has = [&](const QString &option) {
+            const QRegularExpression token("(?<![\\w-])" + QRegularExpression::escape(option) + "(?![\\w-])");
+            return token.match(options).hasMatch();
+        };
+        QStringList memory;
+        if (has("--parallel")) memory += QStringList{"--parallel", "1"};
+        if (has("--cache-ram")) memory += QStringList{"--cache-ram", "0"};
+        const bool mtp = LinuxModelInfo::inspect(model).embeddedMtp && has("--spec-type") &&
+            options.contains("draft-mtp") && has("--spec-draft-n-max");
+        return {memory, mtp};
     }));
+}
+QString Desktop::serverLogPath() const {
+    return QFileInfo(storage_).absoluteDir().filePath("llama-server.log");
+}
+bool Desktop::serverLogAvailable() const {
+    struct stat st{};
+    const auto path = QFile::encodeName(serverLogPath());
+    return lstat(path.constData(), &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == geteuid() &&
+        st.st_nlink == 1 && (st.st_mode & 0777) == 0600;
+}
+bool Desktop::openServerLog() const {
+    return serverLogAvailable() && QDesktopServices::openUrl(QUrl::fromLocalFile(serverLogPath()));
+}
+QString Desktop::serverErrorDetails() const {
+    if (!serverLogError_.isEmpty()) return serverLogError_;
+    const auto lines = QString::fromUtf8(serverLogTail_).trimmed().split('\n');
+    return lines.mid(qMax(0, int(lines.size()) - 8)).join('\n');
+}
+bool Desktop::prepareServerLog() {
+    closeServerLog();
+    serverLogTail_.clear(); serverLogError_.clear(); executionMode_ = "unknown";
+    if (!QDir().mkpath(QFileInfo(storage_).absolutePath())) return false;
+    const auto path = QFile::encodeName(serverLogPath());
+    // Never truncate a symlink, hardlink, other user's file or non-regular file.
+    const int fd = ::open(path.constData(), O_WRONLY | O_CREAT | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0600);
+    if (fd < 0) return false;
+    struct stat st{};
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_uid != geteuid() || st.st_nlink != 1 ||
+            fchmod(fd, 0600) != 0 || ftruncate(fd, 0) != 0) { ::close(fd); return false; }
+    if (!serverLog_.open(fd, QIODevice::WriteOnly, QFileDevice::AutoCloseHandle)) { ::close(fd); return false; }
+    return true;
+}
+void Desktop::writeServerLog(const QByteArray &bytes) {
+    if (!serverLog_.isOpen() || bytes.isEmpty()) return;
+    serverLogTail_ = (serverLogTail_ + bytes).right(8192);
+    // Bound disk use for defective engines yet preserve the last lines for the UI.
+    constexpr qint64 limit = 4 * 1024 * 1024;
+    if (serverLog_.pos() + bytes.size() > limit) {
+        if (serverLog_.resize(0) && serverLog_.seek(0)) serverLog_.write(serverLogTail_);
+    } else serverLog_.write(bytes);
+    serverLog_.flush();
+}
+void Desktop::drainServerOutput() {
+    const auto bytes = server_.readAllStandardOutput();
+    writeServerLog(bytes);
+}
+void Desktop::closeServerLog() {
+    if (serverLog_.isOpen()) { serverLog_.flush(); serverLog_.close(); }
 }
 void Desktop::launchModelProcess(bool mtp) {
     clearProbe();
     mtpRequested_ = mtp;
     const auto suffix = mtp ? QStringList{"--spec-type","draft-mtp","--spec-draft-n-max","2"} : QStringList{};
+    if (!prepareServerLog()) {
+        mtpRequested_ = false;
+        serverLogError_ = "llama-server.log: cannot safely create private startup log";
+        setStatus("serverError"); return;
+    }
     setStatus("starting");
     server_.start(launchRuntime_, launchArguments_ + suffix);
     emit changed();

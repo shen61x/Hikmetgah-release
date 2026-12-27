@@ -45,6 +45,19 @@ import AppKit
     @Published var variants: [HubVariant] = []
     @Published var viewingRepo: String?
     @Published var library = Hub.library()
+    @Published var downloadLocation = Hub.downloadRoot?.path ?? "Ordner nicht verfügbar"
+    func chooseDownloadLocation() {
+        guard downloading == nil else { return }
+        let panel=NSOpenPanel(); panel.canChooseDirectories=true; panel.canChooseFiles=false;panel.allowsMultipleSelection=false
+        if panel.runModal() == .OK,let url=panel.url {
+            do {try Hub.chooseDownloadRoot(url);downloadLocation=url.path;library=Hub.library();error=nil}
+            catch {self.error=error.localizedDescription}
+        }
+    }
+    func resetDownloadLocation() {
+        guard downloading == nil else {return}
+        UserDefaults.standard.removeObject(forKey:Hub.downloadKey);downloadLocation=Hub.root.path;library=Hub.library()
+    }
     @Published private(set) var routings: [UUID:ModelTopology] = [:]
     @Published private(set) var defaultRouting: ModelTopology?
     @Published private(set) var defaultUsesLazy = false
@@ -383,6 +396,10 @@ struct ModelPanel: View {
     private var local: some View {
         ScrollView {
             VStack(alignment:.leading,spacing:8) {
+                Text("Downloadordner für neue Sprachmodelle").font(.caption.weight(.semibold))
+                Text(hub.downloadLocation).font(.caption2).foregroundStyle(HikTheme.muted).textSelection(.enabled)
+                HStack {Button("Ordner wählen …") {hub.chooseDownloadLocation()};Button("Standard") {hub.resetDownloadLocation()}}.disabled(hub.downloading != nil)
+                Text("Vorhandene Modelle bleiben an ihrem bisherigen Speicherort.").font(.caption2).foregroundStyle(HikTheme.muted)
                 row("Qwen4 · 35B-A3B", detail:T("Vorhandenes Modell"), id:nil)
                 ForEach(hub.library) { item in row(item.title,detail:item.repo + " · " + size(item.bytes),id:item) }
             }.frame(maxWidth:.infinity,alignment:.leading)

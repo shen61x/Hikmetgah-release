@@ -42,6 +42,35 @@ final class ProgressTracker: @unchecked Sendable {
             fatalError("Symlink accepted")
         } catch { assert(fm.fileExists(atPath:marker.path)) }
         print("PASS: Echtes direktes Löschen aller Modellteile; Fremddatei und Symlink-Ziel unverändert")
+        let prefs=UserDefaults.standard
+        let prior=prefs.object(forKey:Hub.downloadKey),priorHistory=prefs.object(forKey:Hub.historyKey)
+        defer { if let prior {prefs.set(prior,forKey:Hub.downloadKey)} else {prefs.removeObject(forKey:Hub.downloadKey)}; if let priorHistory {prefs.set(priorHistory,forKey:Hub.historyKey)} else {prefs.removeObject(forKey:Hub.historyKey)} }
+        let external=staging.appendingPathComponent("external")
+        try fm.createDirectory(at:external,withIntermediateDirectories:true)
+        try Hub.chooseDownloadRoot(external)
+        precondition(Hub.downloadRoot?.resolvingSymlinksInPath() == external.resolvingSymlinksInPath())
+        let externalFixture=external.appendingPathComponent(fixture.id.uuidString)
+        try fm.createDirectory(at:externalFixture,withIntermediateDirectories:true)
+        try JSONEncoder().encode(fixture).write(to:externalFixture.appendingPathComponent("model.json"))
+        try Data("GGUF".utf8).write(to:externalFixture.appendingPathComponent(fixture.firstFile))
+        let found=Hub.library().first(where:{$0.id == fixture.id})
+        precondition(found?.folder.resolvingSymlinksInPath() == externalFixture.resolvingSymlinksInPath())
+        prefs.removeObject(forKey:Hub.downloadKey)
+        precondition(Hub.downloadRoot == Hub.root && Hub.library().contains(where:{$0.id == fixture.id}))
+        try Hub.delete(found!)
+        precondition(!fm.fileExists(atPath:externalFixture.path))
+        print("PASS: persistent download folder, previous locations, scoped deletion")
+        let sixteenGiB:UInt64=16*1024*1024*1024
+        precondition(HubExecutionMode.initial(memoryBytes:sixteenGiB,anotherServer:true) == .cpu(.anotherServer))
+        precondition(HubExecutionMode.initial(memoryBytes:sixteenGiB,anotherServer:false) == .gpu)
+        precondition(HubExecutionMode.initial(memoryBytes:sixteenGiB*2,anotherServer:true) == .gpu)
+        precondition(HubExecutionMode.gpu.extraArguments == ["-ngl","99","--flash-attn","on"])
+        precondition(HubExecutionMode.cpu(.gpuStartFailed).extraArguments.prefix(2) == ["-ngl","0"])
+        for lang in [HikLanguage.english,.turkish,.german] {
+            precondition(!L10n.text("Auf GPU neu starten",language:lang).isEmpty)
+            if lang != .german {precondition(L10n.text("Auf GPU neu starten",language:lang) != "Auf GPU neu starten")}
+        }
+        print("PASS: CPU fallback causes, GPU retry policy, CPU/GPU arguments and translations")
         let sixteen = RAMProfile(bytes:16 * 1024 * 1024 * 1024)
         let thirtyTwo = RAMProfile(bytes:32 * 1024 * 1024 * 1024)
         assert(sixteen.fit(2_900_000_000) == .light)

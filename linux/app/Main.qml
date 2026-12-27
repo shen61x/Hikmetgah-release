@@ -547,6 +547,40 @@ ApplicationWindow {
                 }
             }
 
+            Label {
+                objectName: "modelExecutionMode"
+                Layout.fillWidth: true; Layout.leftMargin: 12
+                visible: win.textArea && studio.ready
+                property string mode: studio.executionMode
+                text: mode === "cpu" ? win.loc("CPU · Modell läuft", "CPU · model running", "CPU · model çalışıyor")
+                    : mode.startsWith("gpu") ? "GPU" + (mode === "gpu-vulkan" ? " · Vulkan" : mode === "gpu-cuda" ? " · CUDA" : mode === "gpu-rocm" ? " · ROCm" : mode === "gpu-sycl" ? " · SYCL" : mode === "gpu-opencl" ? " · OpenCL" : "")
+                    : mode === "external" ? win.loc("Externer Server · CPU/GPU nicht geprüft", "External server · CPU/GPU not verified", "Harici sunucu · CPU/GPU doğrulanmadı")
+                    : win.loc("CPU/GPU · noch nicht nachgewiesen", "CPU/GPU · not verified yet", "CPU/GPU · henüz doğrulanmadı")
+                color: mode.startsWith("gpu") ? win.mint : mode === "cpu" ? "#ffb676" : win.subdued
+                font.pixelSize: 12; font.bold: true
+                Accessible.name: text
+            }
+            ColumnLayout {
+                objectName: "serverErrorPanel"
+                Layout.fillWidth: true
+                visible: win.textArea && studio.status === "serverError"
+                spacing: 4
+                Label {
+                    Layout.fillWidth:true; color:"#ffb676"; font.bold:true
+                    text:win.statusText("serverError"); wrapMode:Text.Wrap; textFormat:Text.PlainText
+                }
+                Label {
+                    objectName:"serverErrorTail"; Layout.fillWidth:true
+                    visible: text.length>0; maximumLineCount:8; elide:Text.ElideRight
+                    text:studio.serverErrorDetails; color:win.subdued; font.pixelSize:11
+                    wrapMode:Text.WrapAnywhere; textFormat:Text.PlainText
+                }
+                Chip {
+                    objectName:"openServerLogButton"; quiet:true
+                    text:win.loc("Log öffnen","Open log","Günlüğü aç")
+                    enabled:studio.serverLogAvailable; onClicked:studio.openServerLog()
+                }
+            }
             VideoPane {
                 objectName:"videoPane"
                 visible:win.videoArea

@@ -28,6 +28,11 @@ enum L10n {
         return String(format:format,locale:pick.locale,arguments:args.map { $0 as CVarArg })
     }
     private static let english: [String:String] = [
+        "Läuft auf CPU (langsamer): anderer llama-server aktiv.": "Running on CPU (slower): another llama-server is active.",
+        "Läuft auf CPU (langsamer): GPU-Start fehlgeschlagen.": "Running on CPU (slower): GPU startup failed.",
+        "Auf GPU neu starten": "Restart on GPU",
+        "Andere llama-server-Prozesse werden nicht beendet. Bei einem Konflikt bleibt der CPU-Modus aktiv.": "Other llama-server processes are never stopped. If a conflict remains, CPU mode stays active.",
+
         "%@ Wörter": "%@ words",
         "Keine Treffer im Verlauf": "No matching chats",
         "Suche löschen": "Clear search",
@@ -603,6 +608,11 @@ enum L10n {
         "Hoch": "High",
     ]
     private static let turkish: [String:String] = [
+        "Läuft auf CPU (langsamer): anderer llama-server aktiv.": "CPU üzerinde çalışıyor (daha yavaş): başka bir llama-server etkin.",
+        "Läuft auf CPU (langsamer): GPU-Start fehlgeschlagen.": "CPU üzerinde çalışıyor (daha yavaş): GPU başlatılamadı.",
+        "Auf GPU neu starten": "GPU ile yeniden başlat",
+        "Andere llama-server-Prozesse werden nicht beendet. Bei einem Konflikt bleibt der CPU-Modus aktiv.": "Diğer llama-server işlemleri durdurulmaz. Çakışma sürerse CPU modu etkin kalır.",
+
         "%@ Wörter": "%@ kelime",
         "Keine Treffer im Verlauf": "Eşleşen sohbet yok",
         "Suche löschen": "Aramayı temizle",

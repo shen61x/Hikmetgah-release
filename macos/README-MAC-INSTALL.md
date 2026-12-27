@@ -1,6 +1,6 @@
-# Hikmetgâh 1.3.9 for macOS (Apple Silicon preview)
+# Hikmetgâh 1.3.11 for macOS (Apple Silicon preview)
 
-The app is ad hoc signed, not notarized. The package is for Apple Silicon; macOS 14+ is targeted by the source, actual app tests were on the current M4 Mac. No model weights, user chats or user settings are included. The two optional setup scripts only download their respective components on explicit invocation and never overwrite an existing runtime.
+The app is ad hoc signed, not notarized. The currently published binary is 1.3.9; this 1.3.11 source preview is buildable with `macos/build.sh` using the verified existing app as seed. The package is for Apple Silicon; macOS 14+ is targeted by the source, actual app tests were on the current M4 Mac. No model weights, user chats or user settings are included. The two optional setup scripts only download their respective components on explicit invocation and never overwrite an existing runtime.
 
 1. Extract the ZIP and move Hikmetgâh.app to Applications.
 2. Launch from Applications. Local text model discovery and Audio use the app's included llama.cpp and whisper.cpp runtime components. Model weights are downloaded separately.
@@ -22,4 +22,8 @@ This downloads the exact verified original official Real-ESRGAN package directly
 
 The package excludes unused legacy video and old native image binaries, and no OpenClaw integration is available. Third-party notices and exact upstream provenance for the included text/audio runtimes are in the app bundle, Contents/Resources/ThirdPartyNotices.
 
-Validation: 1.3.9 rebuilt, signature checked; optional isolated setup-upscale script and actual 64→256 pixel upscale passed. Four ComfyUI download endpoints and their SHA256 values match the existing tested model files. The full ComfyUI setup script has not been rerun from an empty environment. The separate public 1.3.9 app launched on the M4; Chat, Coding, Audio and ComfyUI were visible, along with all eight workflow choices. The installed 1.3.8 app was not replaced.
+Validation: 1.3.9 rebuilt, signature checked; optional isolated setup-upscale script and actual 64→256 pixel upscale passed. Four ComfyUI download endpoints and their SHA256 values match the existing tested model files. The full ComfyUI setup script has not been rerun from an empty environment. The separate public 1.3.9 app launched on the M4; Chat, Coding, Audio and ComfyUI were visible, along with all eight workflow choices. That earlier test did not replace the installed 1.3.8 app; the subsequent 1.3.11 local build was installed on the M4 after passing startup tests.
+
+### New in 1.3.11
+
+Compact navigation and responsive tiling; the sidebar automatically closes at widths below 870 points and can be reopened. In Models → On this Mac, choose a download directory for new text models; existing managed models remain at their prior locations. The image-model button displays local ComfyUI/FLUX availability and links to setup; it does not download files automatically. Managed text models can use the bundled Metal runtime or an explicitly chosen existing llama-server. The existing configured Qwen default retains its original launch configuration.

@@ -1,5 +1,9 @@
 #include "desktop.h"
 #include "modelinfo.h"
+#include "runtimepath.h"
+#include "executionmode.h"
+#include <QDir>
+#include <sys/stat.h>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QGuiApplication>
@@ -38,9 +42,35 @@ static QByteArray sampleMtp(bool norm) {
 }
 int main(int argc, char **argv) {
     QGuiApplication app(argc, argv);
+    const QByteArray vkMaps = "libggml-cpu-x64.so\nlibggml-vulkan.so";
+    const QByteArray gpuInfo = "drm-driver:\txe\ndrm-resident-gtt:\t5570780 KiB\ndrm-cycles-ccs:\t12945887\n";
+    CHECK(ExecutionMode::classify(vkMaps,{gpuInfo},{}) == "gpu-vulkan");
+    CHECK(ExecutionMode::classify(vkMaps,{},"offloaded 6/6 layers to GPU") == "gpu-vulkan");
+    CHECK(ExecutionMode::classify(vkMaps,{gpuInfo},"offloaded 0/6 layers to GPU") == "cpu");
+    CHECK(ExecutionMode::classify(vkMaps,{}, {}) == "unknown");
+    CHECK(ExecutionMode::classify(vkMaps,{"drm-driver:\txe\ndrm-resident-gtt:\t5 KiB\ndrm-cycles-ccs:\t0\n"}, {}) == "unknown");
+    CHECK(ExecutionMode::classify("libggml-cpu-x64.so",{}, {}) == "cpu");
+    CHECK(ExecutionMode::classify("",{}, {}) == "unknown");
+    CHECK(ExecutionMode::classify("libggml-cuda.so",{},"offloaded 10/14 layers to GPU") == "gpu-cuda");
+
     QTemporaryDir tmp;
     CHECK(tmp.isValid());
     qputenv("HIKMETGAH_LINUX_DATA_DIR", tmp.path().toUtf8());
+    // Explicit env path, bundled, managed and finally host/PATH ordering.
+    const auto appDir = tmp.filePath("runtime/bin");
+    const auto bundled = RuntimePath::bundled(appDir);
+    const auto managed = RuntimePath::managed(tmp.filePath("data"));
+    CHECK(QDir().mkpath(QFileInfo(bundled).absolutePath()));
+    CHECK(QDir().mkpath(QFileInfo(managed).absolutePath()));
+    for (const auto &path : {bundled, managed}) {
+        QFile f(path); CHECK(f.open(QIODevice::WriteOnly)); CHECK(f.write("test") == 4);
+        CHECK(f.setPermissions(QFileDevice::ReadOwner|QFileDevice::WriteOwner|QFileDevice::ExeOwner));
+    }
+    CHECK(RuntimePath::select("/explicit/llama-server", appDir, tmp.filePath("data"), tmp.path()) == "/explicit/llama-server");
+    CHECK(RuntimePath::select({}, appDir, tmp.filePath("data"), tmp.path()) == bundled);
+    CHECK(QFile::remove(bundled));
+    CHECK(RuntimePath::select({}, appDir, tmp.filePath("data"), tmp.path()) == managed);
+    CHECK(QFile::remove(managed));
     for (const auto &name : {"Ein Beispiel.txt", "Zweite Datei.txt", "Nicht senden.txt"}) {
         QFile f(tmp.filePath(name));
         CHECK(f.open(QIODevice::WriteOnly));
@@ -277,6 +307,11 @@ int main(int argc, char **argv) {
         saved.useModel(QUrl::fromLocalFile(first));
         CHECK(spin([&] { return saved.ready() && saved.ownsServer(); }));
         CHECK(saved.modelPath() == first && !saved.mtpActive());
+        const auto logPath = tmp.filePath("llama-server.log");
+        auto readLog = [&] { QFile f(logPath); if (!f.open(QIODevice::ReadOnly)) return QByteArray{}; return f.readAll(); };
+        CHECK(saved.serverLogAvailable());
+        struct stat st{}; CHECK(stat(QFile::encodeName(logPath).constData(), &st) == 0 && (st.st_mode & 0777) == 0600);
+        CHECK(readLog().contains("Fixture startup stdout") && readLog().contains("Fixture startup stderr"));
         saved.useModel(QUrl::fromLocalFile(second));
         CHECK(saved.modelTransition());
         CHECK(spin([&] { return saved.ready() && saved.ownsServer() && saved.modelPath() == second; }));
@@ -284,6 +319,7 @@ int main(int argc, char **argv) {
         QElapsedTimer settle; settle.start();
         while (settle.elapsed() < 850) { QCoreApplication::processEvents(); QThread::msleep(5); }
         CHECK(saved.ownsServer() && saved.ready() && saved.draft() == "Entwurf bleibt");
+        CHECK(!readLog().contains("PRIVATE_CHAT_SENTINEL"));
         CHECK(saved.turns().size() == 10 && server.isListening());
         saved.useModel(QUrl::fromLocalFile(verified));
         CHECK(spin([&] {return saved.ownsServer() && saved.ready() && saved.modelPath() == verified;}));
@@ -293,6 +329,32 @@ int main(int argc, char **argv) {
         CHECK(!saved.mtpActive());
         saved.stopServer();
         CHECK(spin([&] {return !saved.ownsServer() && !saved.ready();}));
+        // Both normal and MTP models must probe options; old/partial engines must not receive unsupported flags.
+        for (const auto &mode : {"partial", "none", "failed-help"}) {
+            qputenv("HIKMETGAH_FIXTURE_OPTIONS", mode);
+            saved.useModel(QUrl::fromLocalFile(first));
+            CHECK(spin([&] {return saved.ownsServer() && saved.ready();}));
+            saved.stopServer();
+            CHECK(spin([&] {return !saved.ownsServer() && !saved.ready();}));
+        }
+        qunsetenv("HIKMETGAH_FIXTURE_OPTIONS");
+        const auto failed = tmp.filePath("fail-start.gguf");
+        {QFile f(failed); CHECK(f.open(QIODevice::WriteOnly)); CHECK(f.write("GGUFfixture") == 11);}
+        {QFile f(logPath); CHECK(f.open(QIODevice::Append)); f.write("STALE LOG\n");}
+        saved.useModel(QUrl::fromLocalFile(failed));
+        CHECK(spin([&] {return !saved.ownsServer() && saved.status()=="serverError";}));
+        CHECK(saved.serverLogAvailable() && saved.serverErrorDetails().contains("Fixture failure reason"));
+        CHECK(!saved.serverErrorDetails().contains("Diagnostic line 0"));
+        CHECK(readLog().contains("Diagnostic line 0") && !readLog().contains("STALE LOG"));
+        // A log symlink must not truncate an unrelated file.
+        CHECK(QFile::remove(logPath));
+        const auto sentinel = tmp.filePath("not-a-log.txt");
+        {QFile f(sentinel); CHECK(f.open(QIODevice::WriteOnly)); CHECK(f.write("KEEP") == 4);}
+        CHECK(QFile::link(sentinel, logPath));
+        saved.useModel(QUrl::fromLocalFile(second));
+        CHECK(spin([&] {return !saved.ownsServer() && saved.status()=="serverError";}));
+        {QFile f(sentinel);CHECK(f.open(QIODevice::ReadOnly));CHECK(f.readAll()=="KEEP");}
+        CHECK(!saved.serverLogAvailable());
     }
 
     return 0;

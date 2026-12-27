@@ -109,3 +109,6 @@ qt_add_resources(hikmetgah-input-test "llama_install_test" PREFIX "/" FILES ../i
 
 add_test(NAME local_runtime_detection_ui COMMAND hikmetgah-input-test --runtime-ui)
 set_tests_properties(local_runtime_detection_ui PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software" TIMEOUT 20)
+
+add_test(NAME verified_llama_engine_swap COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/packaging/test-llama-installer.sh)
+set_tests_properties(verified_llama_engine_swap PROPERTIES TIMEOUT 20)
