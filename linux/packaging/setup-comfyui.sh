@@ -12,6 +12,10 @@ root="${HIKMETGAH_COMFYUI_ROOT:-${HIKMETGAH_LINUX_DATA_DIR:-${XDG_DATA_HOME:-$HO
 parent=$(dirname -- "$root");mkdir -p "$parent"
 stage=$(mktemp -d "$parent/.comfy-setup.XXXXXX")
 trap 'rm -rf -- "$stage"' EXIT
+trap 'exit 143' TERM INT
+export GIT_TERMINAL_PROMPT=0 PIP_NO_INPUT=1 PIP_NO_CACHE_DIR=1
+mkdir -p "$stage/tmp"
+export TMPDIR="$stage/tmp"
 pin=42fcf290e59d10fc02f0ffeda9a2be8232402b88
 gguf=6ea2651e7df66d7585f6ffee804b20e92fb38b8a
 checkout(){
@@ -33,7 +37,8 @@ fi
 fetch(){
  local repo=$1 revision=$2 file=$3 destination=$4 sha=$5 bytes=$6
  mkdir -p "$(dirname -- "$destination")"
- curl -fL --retry 2 --connect-timeout 20 "https://huggingface.co/$repo/resolve/$revision/$file" -o "$destination.part"
+ echo "Downloading $file ($bytes bytes)"
+ curl -fL --proto "=https" --proto-redir "=https" --progress-bar --retry 2 --connect-timeout 20 "https://huggingface.co/$repo/resolve/$revision/$file" -o "$destination.part"
  test "$(stat -c%s "$destination.part")" = "$bytes"
  printf '%s  %s\n' "$sha" "$destination.part" | sha256sum --strict -c -
  mv "$destination.part" "$destination"
@@ -45,7 +50,8 @@ fetch Comfy-Org/Flux-2-Klein-4B 5b3abca5c0dc1ecd4eaf3340868d09063fc1c965 split_f
 # Move entire new staging tree only after exact file checks. Python venv executables
 # are invoked via python -m; activate/pip entrypoint paths can be regenerated if needed.
 [[ ! -e "$root" ]]
-mv -- "$stage" "$root"
+rmdir "$stage/tmp" 2>/dev/null || true
+if [[ "$mode" == --cpu ]]; then printf '%s\n' cpu > "$stage/backend.txt"; fi
+mv -T -- "$stage" "$root"
 trap - EXIT
-if [[ "$mode" == --cpu ]]; then printf '%s\n' cpu > "$root/backend.txt"; fi
 echo "Ready: $root. Restart Hikmetgâh or choose Check engine."

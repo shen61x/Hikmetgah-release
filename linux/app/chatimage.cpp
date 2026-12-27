@@ -1,4 +1,7 @@
 #include "chatimage.h"
+#include "modelpaths.h"
+#include <QStorageInfo>
+#include <QProcessEnvironment>
 #include <QClipboard>
 #include <QCoreApplication>
 #include <QDir>
@@ -101,15 +104,74 @@ QByteArray request(QNetworkAccessManager &net,quint16 port,const QString &path,c
 QJsonObject node(const char *kind,QJsonObject inputs){return {{"class_type",QString::fromLatin1(kind)},{"inputs",inputs}};}
 }
 ChatImage::ChatImage(QObject *parent):QObject(parent){
-    storage_=dataRoot();root_=QDir(storage_).filePath("ComfyUI");
+    storage_=dataRoot();defaultRoot_=QDir(storage_).filePath("ComfyUI");root_=ModelPaths::chosen("image", defaultRoot_);
     const auto configured=qEnvironmentVariable("HIKMETGAH_COMFYUI_ROOT");
-    if(QDir::isAbsolutePath(configured))root_=configured;
+    if(QDir::isAbsolutePath(configured))root_=defaultRoot_=configured;
+    setup_.setProcessChannelMode(QProcess::MergedChannels);
+    setup_.setUnixProcessParameters(QProcess::UnixProcessFlag::CreateNewSession);
+    connect(&setup_,&QProcess::readyReadStandardOutput,this,&ChatImage::readSetupLog);
+    connect(&setup_,qOverload<int,QProcess::ExitStatus>(&QProcess::finished),this,[this](int code,QProcess::ExitStatus exit){
+        readSetupLog(); installing_=false;
+        setupStatus_=setupCancelled_?"cancelled":code==0&&exit==QProcess::NormalExit&&available()?"ready":"failed";
+        emit changed();
+    });
+    connect(&setup_,&QProcess::errorOccurred,this,[this](QProcess::ProcessError error){
+        if(error==QProcess::FailedToStart){installing_=false;setupStatus_="failed";setupLog_=setup_.errorString();emit changed();}
+    });
     connect(&watcher_,&QFutureWatcher<Result>::finished,this,[this]{
         const auto r=watcher_.result();running_=false;status_=r.error.isEmpty()?"done":r.error;
         if(!r.id.isEmpty()){refs_.clear();emit completed(prompt_,r.id,r.w,r.h,r.seconds);}emit changed();
     });
 }
-ChatImage::~ChatImage(){cancel();watcher_.waitForFinished();}
+ChatImage::~ChatImage(){cancelInstall();if(setup_.state()!=QProcess::NotRunning&&!setup_.waitForFinished(3000)){const auto pid=setup_.processId();if(pid>0)kill(-pid,SIGKILL);else setup_.kill();setup_.waitForFinished(3000);}cancel();watcher_.waitForFinished();}
+bool ChatImage::changeRoot(const QString &path){
+    if(running_||installing_||path.isEmpty()||!qEnvironmentVariable("HIKMETGAH_COMFYUI_ROOT").isEmpty())return false;
+    if(!QDir().mkpath(ModelPaths::dataRoot()))return false;
+    QSettings settings(ModelPaths::settingFile(),QSettings::IniFormat);
+    settings.setValue("image",path);
+    settings.setValue("imageVolume",path==defaultRoot_?QByteArray{}:ModelPaths::volume(QFileInfo(path).absolutePath()));
+    settings.sync();if(settings.status()!=QSettings::NoError)return false;
+    root_=path;setupStatus_.clear();setupLog_.clear();emit changed();return true;
+}
+bool ChatImage::setDownloadDirectory(const QUrl &url){
+    auto folder=ModelPaths::folder(url);if(folder.isEmpty())return false;
+    return changeRoot(QDir(folder).filePath("ComfyUI"));
+}
+bool ChatImage::resetDownloadDirectory(){return changeRoot(defaultRoot_);}
+void ChatImage::readSetupLog(){
+    setupLog_+=QString::fromUtf8(setup_.readAllStandardOutput()).replace(QChar(13),QChar(10));
+    if(setupLog_.size()>8000)setupLog_=setupLog_.right(8000);
+    emit changed();
+}
+bool ChatImage::install(const QString &mode,const QString &torchIndex){
+    if(running_||installing_||available()||setup_.state()!=QProcess::NotRunning)return false;
+    setupLog_.clear();
+    auto fail=[this](QString reason){setupStatus_="failed";setupLog_=reason;emit changed();return false;};
+    if(mode!="cpu"&&mode!="gpu")return fail("Invalid backend");
+    static const QRegularExpression indexPattern("^https://download\\.pytorch\\.org/whl/(cu[0-9]+|rocm[0-9.]+)$");
+    if(mode=="gpu"&&!indexPattern.match(torchIndex).hasMatch())return fail("Official PyTorch wheel index required");
+    if(QFileInfo(root_).exists()||QFileInfo(root_).isSymLink())return fail("Existing ComfyUI directory retained. Select another folder or repair it manually.");
+    auto parent=QFileInfo(root_).absolutePath();
+    if(root_==defaultRoot_&&!QDir().mkpath(parent))return fail("Default folder not writable");
+    const QFileInfo info(parent);
+    if(!info.isDir()||!info.isWritable()||info.isSymLink()||(root_!=defaultRoot_&&!ModelPaths::onSelectedVolume("image",parent)))return fail("Selected folder unavailable or not writable");
+    if(QStorageInfo(parent).bytesAvailable()<12LL*1000*1000*1000)return fail("At least 12 GB free space needed for models and runtime; GPU runtime can need more.");
+    for(const auto &name:QStringList{"bash","git","python3","curl","sha256sum","stat"})
+        if(QStandardPaths::findExecutable(name).isEmpty())return fail("Missing system dependency: "+name);
+    QFile script(":/packaging/setup-comfyui.sh");if(!script.open(QIODevice::ReadOnly))return fail("Setup resource missing");
+    auto env=QProcessEnvironment::systemEnvironment();
+    env.insert("HIKMETGAH_COMFYUI_ROOT",root_);env.insert("PYTHONUNBUFFERED","1");env.insert("PIP_DISABLE_PIP_VERSION_CHECK","1");
+    if(mode=="gpu")env.insert("TORCH_INDEX",torchIndex);else env.remove("TORCH_INDEX");
+    setup_.setProcessEnvironment(env);setup_.setWorkingDirectory(parent);
+    setupCancelled_=false;installing_=true;setupStatus_="downloading";emit changed();
+    setup_.start(QStandardPaths::findExecutable("bash"),{"-s","--","--"+mode});
+    setup_.write(script.readAll());setup_.closeWriteChannel();return true;
+}
+void ChatImage::cancelInstall(){
+    if(!installing_)return;setupCancelled_=true;const auto pid=setup_.processId();
+    if(pid>0)kill(-pid,SIGTERM);else setup_.terminate();
+    QTimer::singleShot(3000,this,[this,pid]{if(installing_&&pid>0&&setup_.processId()==pid)kill(-pid,SIGKILL);});
+}
 bool ChatImage::available()const{return engineReady(root_);}
 bool ChatImage::addReference(const QUrl &url){
     if(running_||refs_.size()>=2||!url.isLocalFile()||boundedImage(url.toLocalFile()).isNull())return false;
@@ -124,7 +186,7 @@ bool ChatImage::shouldGenerate(const QString &prompt,const QString &mode)const{
     return intent.match(prompt).hasMatch();
 }
 bool ChatImage::start(const QString &prompt,const QString &mode){
-    if(running_||prompt.toUtf8().size()>4000)return false;
+    if(running_||installing_||prompt.toUtf8().size()>4000)return false;
     QString resolved=mode;
     if(resolved=="automatic")resolved=refs_.isEmpty()?"create":refs_.size()==1?"edit":"multi";
     const bool upscale=resolved=="upscale"||resolved=="illustration";

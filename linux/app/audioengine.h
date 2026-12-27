@@ -17,6 +17,7 @@
 
 class AudioEngine final : public QObject {
     Q_OBJECT
+    Q_PROPERTY(QString downloadDirectory READ downloadDirectory NOTIFY changed)
     Q_PROPERTY(QVariantList models READ models NOTIFY changed)
     Q_PROPERTY(int selected READ selected WRITE select NOTIFY changed)
     Q_PROPERTY(QString modelName READ modelName NOTIFY changed)
@@ -40,6 +41,9 @@ public:
     explicit AudioEngine(QObject *parent = nullptr);
     ~AudioEngine() override;
     QVariantList models() const;
+    QString downloadDirectory() const { return root_; }
+    Q_INVOKABLE bool setDownloadDirectory(const QUrl &folder);
+    Q_INVOKABLE bool resetDownloadDirectory();
     int selected() const { return selected_; }
     void select(int n);
     QString modelName() const;
@@ -85,7 +89,9 @@ private:
     void readProcess();
     QString whisperPath() const;
     QString ffmpegPath() const;
-    QString root_;
+    QString root_, defaultRoot_;
+    QStringList previousRoots_;
+    bool changeDirectory(const QString &path);
     int selected_ = 1;
     QString speechLanguage_ = "auto";
     QString status_ = "idle", error_, transcript_, subtitles_;

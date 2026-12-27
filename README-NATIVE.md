@@ -69,11 +69,21 @@ Use your distribution's `ffmpeg` for transcription audio conversion. GPU
 acceleration requires compatible hardware and drivers; CPU llama.cpp does not
 imply GPU acceleration.
 
-For FLUX image generation, the existing explicit local ComfyUI setup script
-is provided at `linux/packaging/setup-comfyui.sh`. It obtains the upstream
-ComfyUI/ComfyUI-GGUF projects, Python dependencies and approximately 5.29 GB of
-model files. CPU/GPU setup is separate, and actual local GPU generation has
-not been validated in this native release.
+In Chat, select **Image models** next to the language-model selector. The
+FLUX.2 Klein 4B Q4 bundle shows its installed state. Choose a destination
+folder and CPU or a compatible GPU PyTorch wheel index, then click Download
+and set up. This explicitly runs the same pinned ComfyUI setup script
+(`linux/packaging/setup-comfyui.sh`) with progress and error output.
+The bundle is 5.29 GB plus the engine and Python environment. CPU image
+generation can be very slow. Actual local GPU generation has not been validated.
+The setup needs Git, Python with venv support, curl and free space (at least
+12 GB, GPU wheels may require more). Existing incomplete ComfyUI folders are
+not overwritten.
+
+Choose **Model storage** in the language-model menu to configure the destination
+for future language and audio downloads. Previous model directories stay
+available; no existing files are moved or deleted. The image model dialog
+chooses a separate ComfyUI root. External drives must remain connected.
 
 ## Scope
 

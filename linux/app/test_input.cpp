@@ -19,6 +19,8 @@
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
+#include <QStorageInfo>
+#include <QFileInfo>
 #include <QtTest>
 #include <iostream>
 
@@ -39,7 +41,7 @@ int main(int argc, char **argv) {
     qputenv("HIKMETGAH_LINUX_DATA_DIR", tmp.path().toUtf8());
     if (app.arguments().contains("--acceleration-ui")) {
         CHECK(QDir().mkpath(tmp.filePath("models")));
-        for (const auto &entry: QList<QPair<QString,QByteArray>>{{"fixture-dense.gguf","qwen3"},{"fixture-moe.gguf","qwen3moe"},{"fixture-30B-A3B.gguf","generic"}}) {
+        for (const auto &entry: QList<QPair<QString,QByteArray>>{{"DeepSeek-V4-Pro-Qwen3.5-4B-Long-Model-Name-Q4_K_M.gguf","qwen35"},{"fixture-moe.gguf","qwen3moe"},{"fixture-30B-A3B.gguf","generic"}}) {
             QFile f(tmp.filePath("models/"+entry.first)); CHECK(f.open(QIODevice::WriteOnly));
             QDataStream d(&f); d.setByteOrder(QDataStream::LittleEndian);
             d.writeRawData("GGUF",4); d<<quint32(3)<<quint64(0)<<quint64(1);
@@ -113,6 +115,70 @@ int main(int argc, char **argv) {
     auto *editor = qobject_cast<QQuickItem *>(menu->property("editor").value<QObject *>());
     CHECK(editor && editor->width() > 0 && editor->height() > 0);
     CHECK(waitUntil([&]{return studio.ready();}));
+    if(app.arguments().contains("--model-storage-ui")){
+        auto *button=win->findChild<QQuickItem *>("imageModelsButton");
+        auto *dialog=win->findChild<QObject *>("imageModelsDialog");
+        CHECK(button&&button->isVisible()&&dialog);
+        QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,centerOf(button));
+        CHECK(waitUntil([&]{return dialog->property("visible").toBool();}));
+        CHECK(!chatImages.available()&&!chatImages.installing());
+        CHECK(QMetaObject::invokeMethod(dialog,"close"));
+        studio.setDraft("Erstelle ein Bild eines Tigers");
+        CHECK(QMetaObject::invokeMethod(win,"submit"));
+        CHECK(waitUntil([&]{return dialog->property("visible").toBool();}));
+        CHECK(studio.draft()=="Erstelle ein Bild eines Tigers"&&completions==0&&!chatImages.installing());
+        CHECK(QMetaObject::invokeMethod(dialog,"close"));
+        CHECK(QDir().mkpath(tmp.filePath("custom text")));
+        CHECK(QDir().mkpath(tmp.filePath("custom audio")));
+        CHECK(QDir().mkpath(tmp.filePath("custom image")));
+        CHECK(QDir().mkpath(tmp.filePath("models")));
+        QFile old(tmp.filePath("models/keep.gguf"));CHECK(old.open(QIODevice::WriteOnly));CHECK(old.write("GGUFfixture")==11);old.close();
+        CHECK(catalog.setDownloadDirectory(QUrl::fromLocalFile(tmp.filePath("custom text"))));
+        CHECK(audio.setDownloadDirectory(QUrl::fromLocalFile(tmp.filePath("custom audio"))));
+        CHECK(chatImages.setDownloadDirectory(QUrl::fromLocalFile(tmp.filePath("custom image"))));
+        CHECK(catalog.installed().size()==1&&QFileInfo(old).exists());
+        CHECK(!catalog.setDownloadDirectory(QUrl("https://example.invalid")));
+        CHECK(!chatImages.setDownloadDirectory(QUrl::fromLocalFile(tmp.filePath("not-mounted"))));
+        Catalog reloadedCatalog;AudioEngine reloadedAudio;ChatImage reloadedImage;
+        CHECK(reloadedCatalog.downloadDirectory()==tmp.filePath("custom text"));
+        CHECK(reloadedAudio.downloadDirectory()==tmp.filePath("custom audio"));
+        CHECK(reloadedImage.root()==tmp.filePath("custom image/ComfyUI"));
+        CHECK(QDir().mkpath(reloadedImage.root()));
+        CHECK(!reloadedImage.install("cpu","")&&reloadedImage.setupStatus()=="failed");
+        CHECK(QFileInfo(reloadedImage.root()).isDir());
+        CHECK(reloadedCatalog.resetDownloadDirectory()&&reloadedAudio.resetDownloadDirectory()&&reloadedImage.resetDownloadDirectory());
+        CHECK(reloadedCatalog.downloadDirectory()==tmp.filePath("models")&&reloadedAudio.downloadDirectory()==tmp.filePath("audio-models")&&reloadedImage.root()==tmp.filePath("ComfyUI"));
+        QFile setupScript(":/packaging/setup-comfyui.sh");CHECK(setupScript.open(QIODevice::ReadOnly));CHECK(setupScript.readAll().contains("sha256sum --strict -c"));
+        CHECK(QMetaObject::invokeMethod(dialog,"open"));
+        CHECK(waitUntil([&]{return dialog->property("visible").toBool();}));
+        const auto screenshot=qEnvironmentVariable("HIKMETGAH_TEST_SCREENSHOT");
+        if(!screenshot.isEmpty()) {QTest::qWait(300);CHECK(win->grabWindow().save(screenshot));}
+        return 0;
+    }
+    if(app.arguments().contains("--setup-cancel-ui")){
+        const auto fixtureRoot=qEnvironmentVariable("HIKMETGAH_SETUP_TEST_ROOT");
+        CHECK(!fixtureRoot.isEmpty());
+        QTemporaryDir downloadRoot(QDir(fixtureRoot).filePath("comfy-test-XXXXXX"));
+        CHECK(downloadRoot.isValid());
+        CHECK(QStorageInfo(downloadRoot.path()).bytesAvailable()>=12LL*1000*1000*1000);
+        const auto bin=downloadRoot.filePath("bin");CHECK(QDir().mkpath(bin));
+        QFile gitFixture(QDir(bin).filePath("git"));CHECK(gitFixture.open(QIODevice::WriteOnly));
+        gitFixture.write("#!/bin/sh\necho 'fixture-git-started'\nsleep 30\n");gitFixture.close();
+        CHECK(gitFixture.setPermissions(QFileDevice::ReadOwner|QFileDevice::WriteOwner|QFileDevice::ExeOwner));
+        qputenv("PATH",bin.toUtf8()+":"+qgetenv("PATH"));
+        CHECK(chatImages.setDownloadDirectory(QUrl::fromLocalFile(downloadRoot.path())));
+        auto *dialog=win->findChild<QObject *>("imageModelsDialog");CHECK(dialog&&QMetaObject::invokeMethod(dialog,"open"));
+        CHECK(waitUntil([&]{return dialog->property("visible").toBool();}));
+        auto *download=win->findChild<QQuickItem *>("imageSetupDownloadButton");CHECK(download&&download->isEnabled());
+        QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,centerOf(download));
+        CHECK(waitUntil([&]{return chatImages.installing()&&chatImages.setupLog().contains("fixture-git-started");}));
+        chatImages.cancelInstall();
+        CHECK(waitUntil([&]{return !chatImages.installing();}));
+        CHECK(chatImages.setupStatus()=="cancelled");
+        CHECK(!QFileInfo(chatImages.root()).exists());
+        CHECK(QDir(downloadRoot.path()).entryList({".comfy-setup.*"},QDir::Dirs|QDir::Hidden).isEmpty());
+        return 0;
+    }
     if (app.arguments().contains("--acceleration-ui")) {
         const auto runtime=tmp.filePath("device-fixture");
         QFile f(runtime);
@@ -149,13 +215,25 @@ int main(int argc, char **argv) {
         CHECK(QMetaObject::invokeMethod(win,"architectureTone",Q_RETURN_ARG(QVariant,unknownTone),Q_ARG(QVariant,hint)));
         CHECK(moeTone!=denseTone && moeTone!=unknownTone && denseTone!=unknownTone);
         auto *modelMenu=win->findChild<QObject *>("textModelMenu"); CHECK(modelMenu);
-        CHECK(QMetaObject::invokeMethod(modelMenu,"open"));
-        CHECK(waitUntil([&]{return modelMenu->findChildren<QObject *>("architectureBadge").size()>=3;}));
+        CHECK(QMetaObject::invokeMethod(dialog,"close"));
+        auto *modelButton=win->findChild<QQuickItem *>("textModelMenuButton");CHECK(modelButton);
+        QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,centerOf(modelButton));
+        CHECK(waitUntil([&]{return modelMenu->property("visible").toBool()&&modelMenu->findChildren<QObject *>("architectureBadge").size()>=3;}));
         QSet<QString> colors;
         for (auto *badge:modelMenu->findChildren<QObject *>("architectureBadge"))
             colors.insert(badge->property("tint").value<QColor>().name());
         CHECK(colors.size()==3);
         CHECK(modelMenu->findChildren<QObject *>("ramFitBadge").size()>=3);
+        bool readFullName=false;
+        for(auto *name:modelMenu->findChildren<QQuickItem *>("installedModelName")){
+            if(name->property("text").toString().contains("DeepSeek-V4-Pro-Qwen3.5-4B")){
+                CHECK(name->width()>250);readFullName=true;
+            }
+        }
+        CHECK(readFullName);
+        if(const auto screenshot=qEnvironmentVariable("HIKMETGAH_MENU_SCREENSHOT");!screenshot.isEmpty()){
+            QTest::qWait(250);CHECK(win->grabWindow().save(screenshot));
+        }
         QSet<QString> fitColors;
         for (const auto &fit:QStringList{"optimal","tight","oversized","unknown"}) {
             QVariant out;

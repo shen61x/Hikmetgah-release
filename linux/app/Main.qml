@@ -54,7 +54,7 @@ ApplicationWindow {
         case "starting": return loc("Lokale Engine startet …","Starting local engine …","Yerel motor başlatılıyor …")
         case "generating": return loc("FLUX.2 Klein erzeugt dein Bild …","FLUX.2 Klein is creating an image …","FLUX.2 Klein görsel oluşturuyor …")
         case "upscaling": return loc("Real-ESRGAN skaliert 4× …","Real-ESRGAN upscaling 4× …","Real-ESRGAN 4× büyütüyor …")
-        case "missing": return loc("Lokale ComfyUI oder FLUX-Modelle fehlen. Einrichtung siehe README.","Local ComfyUI or FLUX models are missing. See README.","Yerel ComfyUI veya FLUX modelleri eksik. README dosyasına bak.")
+        case "missing": return loc("Bildmodell fehlt. Öffne Bildmodelle zum Herunterladen.","Image model missing. Open Image models to download.","Görsel modeli eksik. İndirmek için Görsel modellerini aç.")
         case "references": return loc("Prompt oder Anzahl der Referenzbilder prüfen.","Check prompt or number of reference images.","İstem veya referans görsel sayısını kontrol et.")
         case "cancelled": return loc("Abgebrochen","Cancelled","İptal edildi")
         case "done": return loc("Bild fertig","Image ready","Görsel hazır")
@@ -203,6 +203,11 @@ ApplicationWindow {
     function submit() {
         if(chatImages.running || waitingForChatImageStop || studio.busy || studio.importing) return
         if(chatImages.shouldGenerate(studio.draft,imageWorkflow)){
+            if(imageWorkflow!=="upscale" && imageWorkflow!=="illustration" && !chatImages.available){
+                imageModelsDialog.open()
+                return
+            }
+            if(chatImages.installing) return
             if(studio.ownsServer){
                 pendingImagePrompt=studio.draft;pendingImageWorkflow=imageWorkflow
                 waitingForChatImageStop=true;studio.stopServer()
@@ -441,6 +446,7 @@ ApplicationWindow {
                     Item { visible: win.imageArea; Layout.fillWidth: true }
                     Label { visible: win.audioArea; text: win.loc("Audio","Audio","Ses"); font.pixelSize:17; font.bold:true; color:win.fg }
                     Item { visible: win.audioArea; Layout.fillWidth: true }
+                    Chip {visible:win.audioArea;quiet:true;text:win.loc("Modellspeicher","Model storage","Model depolama");onClicked:modelStorageDialog.open()}
                     Label { visible:win.videoArea;text:"Video";font.pixelSize:17;font.bold:true;color:win.fg }
                     Item { visible:win.videoArea;Layout.fillWidth:true }
                     Chip {
@@ -450,14 +456,21 @@ ApplicationWindow {
                         onClicked: imageMenu.popup()
                     }
                     Chip {
+                        id: textModelButton
                         objectName: "textModelMenuButton"
                         Layout.maximumWidth: 215
                         enabled: !studio.busy && !studio.modelTransition
                         text: (studio.modelName || win.loc("Modell auswählen", "Choose model", "Model seç")) + " ▾"
                         visible: win.textArea
-                        onClicked: modelMenu.popup()
+                        onClicked: modelMenu.popup(textModelButton,0,textModelButton.height)
                     }
                     Item { visible: win.textArea; Layout.fillWidth: true }
+                    Chip {
+                        objectName: "imageModelsButton"
+                        visible: win.textArea && studio.area === "chat"
+                        text: win.loc("Bildmodelle","Image models","Görsel modelleri") + (chatImages.available ? " ✓" : " ▾")
+                        onClicked: imageModelsDialog.open()
+                    }
                     Label {
                         visible: win.textArea && studio.mtpActive
                         text: "MTP"
@@ -1201,7 +1214,7 @@ ApplicationWindow {
     }
     function architectureKind(data) {
         return data.topology || (data.topologyHint ? win.loc("MoE-Hinweis", "MoE hint", "MoE işareti")
-            : win.loc("Unbekannt", "Unknown", "Bilinmiyor"))
+            : data.architecture ? data.architecture : win.loc("Architektur offen", "Architecture unconfirmed", "Mimari belirsiz"))
     }
     function architectureTone(data) {
         return data.topology === "MoE" ? "#70e8f4" : data.topology === "Dense" ? "#c4a4ff" : "#f1ca79"
@@ -1269,19 +1282,34 @@ ApplicationWindow {
     Menu {
         id: modelMenu
         objectName:"textModelMenu"
+        width: Math.min(540,win.width-36)
         Instantiator {
             model: catalog.installed
             delegate: MenuItem {
                 required property var modelData
-                text: win.architectureLabel(modelData) + " · " + modelData.name
-                contentItem:RowLayout {
-                    spacing:7
-                    ArchitectureBadge { metadata:modelData }
-                    FitBadge { fit:modelData.fit || "" }
-                    Label {
-                        Layout.fillWidth:true; Layout.maximumWidth:350; color:win.fg
-                        elide:Text.ElideMiddle
-                        text:modelData.name
+                id: modelChoice
+                text: modelData.name
+                indicator: Item { implicitWidth:0; implicitHeight:0 }
+                contentItem:ColumnLayout {
+                    spacing:4
+                    RowLayout {
+                        Layout.fillWidth:true
+                        Label {
+                            objectName:"installedModelName"
+                            Layout.fillWidth:true; color:win.fg; font.bold:true
+                            wrapMode:Text.WrapAnywhere; maximumLineCount:2; elide:Text.ElideRight
+                            text:modelData.name
+                        }
+                        Label { text:"✓"; visible:modelChoice.checked; color:win.mint; font.bold:true }
+                    }
+                    RowLayout {
+                        Layout.fillWidth:true; spacing:7
+                        ArchitectureBadge { metadata:modelData }
+                        FitBadge { fit:modelData.fit || "" }
+                        Label {
+                            Layout.fillWidth:true; elide:Text.ElideRight; color:win.subdued
+                            text:modelData.architecture && (modelData.topology || modelData.topologyHint) ? modelData.architecture : ""
+                        }
                     }
                 }
 
@@ -1299,6 +1327,10 @@ ApplicationWindow {
             onTriggered: { discovery.open(); discovery.openTab(studio.area === "coding" ? 1 : 0) }
         }
         MenuItem {
+            text: win.loc("Modellspeicher …", "Model storage …", "Model depolama …")
+            onTriggered: Qt.callLater(function(){ modelStorageDialog.open() })
+        }
+        MenuItem {
             objectName:"openLocalFileAction"
             text: win.loc("Lokale GGUF-Datei öffnen …", "Open local GGUF …", "Yerel GGUF aç …")
             enabled: !studio.modelTransition && !studio.busy
@@ -1309,6 +1341,107 @@ ApplicationWindow {
             text:win.loc("Lokalen Server prüfen","Check local server","Yerel sunucuyu denetle")
             enabled:!studio.busy && !studio.modelTransition
             onTriggered:Qt.callLater(function(){ serverCheck.open(); studio.probe() })
+        }
+    }
+    FolderDialog {
+        id: textModelFolder
+        title: win.loc("Ordner für Sprachmodelle wählen","Choose language-model folder","Dil modeli klasörünü seç")
+        onAccepted: modelStorageDialog.notice = catalog.setDownloadDirectory(selectedFolder) ? "" : win.loc("Ordner konnte nicht übernommen werden.","Could not use folder.","Klasör kullanılamadı.")
+    }
+    FolderDialog {
+        id: audioModelFolder
+        title: win.loc("Ordner für Audiomodelle wählen","Choose audio-model folder","Ses modeli klasörünü seç")
+        onAccepted: modelStorageDialog.notice = audioEngine.setDownloadDirectory(selectedFolder) ? "" : win.loc("Ordner konnte nicht übernommen werden.","Could not use folder.","Klasör kullanılamadı.")
+    }
+    FolderDialog {
+        id: imageModelFolder
+        title: win.loc("Ordner für die lokale Bildengine wählen","Choose folder for local image engine","Yerel görsel motoru klasörünü seç")
+        onAccepted: imageModelsDialog.notice = chatImages.setDownloadDirectory(selectedFolder) ? "" : win.loc("Ordner konnte nicht übernommen werden.","Could not use folder.","Klasör kullanılamadı.")
+    }
+    Dialog {
+        id: modelStorageDialog
+        objectName: "modelStorageDialog"
+        anchors.centerIn: parent
+        width: Math.min(620,win.width-40)
+        height: Math.min(win.height-32, modelStorageContent.implicitHeight+100)
+        modal: true
+        title: win.loc("Modellspeicher","Model storage","Model depolama")
+        standardButtons: Dialog.Close
+        property string notice: ""
+        ScrollView {
+            id: modelStorageScroll
+            anchors.fill:parent; clip:true; contentWidth:availableWidth
+            ColumnLayout {
+                id:modelStorageContent
+                width:modelStorageScroll.availableWidth
+                 spacing: 10
+            Label { text: win.loc("Sprachmodelle","Language models","Dil modelleri"); font.bold:true }
+            Label { Layout.fillWidth:true; wrapMode:Text.WrapAnywhere; text:catalog.downloadDirectory; color:win.fg }
+            RowLayout {
+                Button { text:win.loc("Ordner wählen","Choose folder","Klasör seç"); enabled:catalog.state!=="downloading"; onClicked:textModelFolder.open() }
+                Button { text:win.loc("Standard","Default","Varsayılan"); enabled:catalog.state!=="downloading"; onClicked:if(!catalog.resetDownloadDirectory()) modelStorageDialog.notice=win.loc("Ordner konnte nicht übernommen werden.","Could not use folder.","Klasör kullanılamadı.") }
+            }
+            Label { Layout.fillWidth:true; wrapMode:Text.Wrap; color:win.subdued; text:win.loc("Vorhandene Sprachmodelle bleiben am bisherigen Ort verfügbar. Neue Downloads verwenden den gewählten Ordner.","Existing language models stay available in their old locations. New downloads use the selected folder.","Mevcut dil modelleri eski konumlarında kalır. Yeni indirmeler seçili klasörü kullanır.") }
+            Label { text:win.loc("Audiomodelle","Audio models","Ses modelleri"); font.bold:true }
+            Label { Layout.fillWidth:true; wrapMode:Text.WrapAnywhere; text:audioEngine.downloadDirectory; color:win.fg }
+            RowLayout {
+                Button { text:win.loc("Ordner wählen","Choose folder","Klasör seç"); enabled:!audioEngine.busy; onClicked:audioModelFolder.open() }
+                Button { text:win.loc("Standard","Default","Varsayılan"); enabled:!audioEngine.busy; onClicked:if(!audioEngine.resetDownloadDirectory()) modelStorageDialog.notice=win.loc("Ordner konnte nicht übernommen werden.","Could not use folder.","Klasör kullanılamadı.") }
+            }
+            Button { text:win.loc("Bildmodelle und Speicherort","Image models and storage","Görsel modelleri ve depolama"); onClicked:{modelStorageDialog.close();imageModelsDialog.open()} }
+            Label { visible:modelStorageDialog.notice.length>0; Layout.fillWidth:true; wrapMode:Text.Wrap; text:modelStorageDialog.notice; color:"#ffb676" }
+            }
+        }
+    }
+    Dialog {
+        id: imageModelsDialog
+        objectName: "imageModelsDialog"
+        anchors.centerIn: parent
+        width: Math.min(660,win.width-40)
+        height: Math.min(win.height-32, imageModelsContent.implicitHeight+100)
+        modal:true
+        title:win.loc("Bildmodelle","Image models","Görsel modelleri")
+        standardButtons:Dialog.Close
+        property string notice:""
+        onOpened:chatImages.refresh()
+        ScrollView {
+            id: imageModelsScroll
+            anchors.fill:parent; clip:true; contentWidth:availableWidth
+            ColumnLayout {
+                id:imageModelsContent
+                width:imageModelsScroll.availableWidth
+                spacing:9
+            Label { text:"FLUX.2 Klein 4B · Q4"; font.bold:true; font.pixelSize:18; color:win.fg }
+            Label { Layout.fillWidth:true; wrapMode:Text.Wrap; color:win.subdued; text:win.loc("Erstellen, Bearbeiten, Multi-Reference und Style Transfer · 5,29 GB Modellpaket + ComfyUI/Python/PyTorch.","Create, edit, multi-reference and style transfer · 5.29 GB model bundle + ComfyUI/Python/PyTorch.","Oluşturma, düzenleme, çoklu referans ve stil aktarımı · 5,29 GB model paketi + ComfyUI/Python/PyTorch.") }
+            Label { text:chatImages.available ? win.loc("✓ Installiert","✓ Installed","✓ Yüklü") : win.loc("Nicht installiert","Not installed","Yüklü değil"); color:chatImages.available?win.mint:win.subdued }
+            Label { Layout.fillWidth:true; wrapMode:Text.WrapAnywhere; text:chatImages.root; color:win.fg }
+            RowLayout {
+                Chip { text:win.loc("Ordner wählen","Choose folder","Klasör seç"); enabled:!chatImages.installing&&!chatImages.running; onClicked:imageModelFolder.open() }
+                Chip { text:win.loc("Standard","Default","Varsayılan"); enabled:!chatImages.installing&&!chatImages.running; onClicked:if(!chatImages.resetDownloadDirectory()) imageModelsDialog.notice=win.loc("Ordner konnte nicht übernommen werden.","Could not use folder.","Klasör kullanılamadı.") }
+                Chip { text:win.loc("Prüfen","Check","Kontrol et"); onClicked:chatImages.refresh() }
+            }
+            Label { Layout.fillWidth:true; wrapMode:Text.Wrap; color:win.subdued; text:win.loc("Der gewählte Ordner enthält die Bildmodelle und lokale Engine im Unterordner ComfyUI. Bestehende Daten bleiben unverändert.","The chosen folder contains the image models and local engine in a ComfyUI subfolder. Existing data remains unchanged.","Seçilen klasör ComfyUI alt klasöründe modelleri ve yerel motoru içerir. Mevcut veriler korunur.") }
+            ComboBox { id:imageBackend; visible:!chatImages.available; enabled:!chatImages.installing; Layout.fillWidth:true; model:[win.loc("CPU (langsam, kompatibel)","CPU (slow, compatible)","CPU (yavaş, uyumlu)"),win.loc("GPU (passender PyTorch-Index nötig)","GPU (matching PyTorch index required)","GPU (uygun PyTorch dizini gerekli)")] }
+            TextField { id:torchIndex; visible:imageBackend.visible&&imageBackend.currentIndex===1; enabled:!chatImages.installing; Layout.fillWidth:true; placeholderText:"https://download.pytorch.org/whl/…"; selectByMouse:true }
+            Label { visible:!chatImages.available; Layout.fillWidth:true; wrapMode:Text.Wrap; color:win.subdued; text:win.loc("Mindestens 12 GB freier Speicher nötig; CPU-Bilder können sehr langsam sein. Download erfolgt nur nach deinem Klick.","At least 12 GB free space required; CPU images can be very slow. Download starts only after you click.","En az 12 GB boş alan önerilir; CPU görselleri çok yavaş olabilir. İndirme tıklamadan başlamaz.") }
+            RowLayout {
+                Chip { objectName:"imageSetupDownloadButton";highlight:true;text:win.loc("Herunterladen und einrichten","Download and set up","İndir ve kur"); visible:!chatImages.available&&!chatImages.installing; enabled:!chatImages.running; onClicked:chatImages.install(imageBackend.currentIndex===0?"cpu":"gpu",torchIndex.text.trim()) }
+                Chip { text:win.loc("Abbrechen","Cancel","İptal"); visible:chatImages.installing; onClicked:chatImages.cancelInstall() }
+                Chip { text:win.loc("Zurück zum Chat","Back to chat","Sohbete dön"); visible:chatImages.available; onClicked:imageModelsDialog.close() }
+            }
+            ProgressBar { Layout.fillWidth:true; visible:chatImages.installing; indeterminate:true }
+            Label { Layout.fillWidth:true; wrapMode:Text.Wrap; visible:chatImages.setupStatus.length>0; color:chatImages.setupStatus==="failed"?"#ffb676":win.subdued
+                text:chatImages.setupStatus==="downloading"?win.loc("Einrichtung läuft. Details unten.","Setup running. Details below.","Kurulum sürüyor. Ayrıntılar aşağıda.")
+                    :chatImages.setupStatus==="ready"?win.loc("Bildmodell ist bereit.","Image model ready.","Görsel modeli hazır.")
+                    :chatImages.setupStatus==="cancelled"?win.loc("Abgebrochen","Cancelled","İptal edildi")
+                    :win.loc("Einrichtung fehlgeschlagen. Details unten.","Setup failed. Details below.","Kurulum başarısız. Ayrıntılar aşağıda.")
+            }
+            ScrollView {
+                Layout.fillWidth:true; Layout.preferredHeight:100; visible:chatImages.setupLog.length>0
+                TextArea { text:chatImages.setupLog; readOnly:true; wrapMode:TextEdit.Wrap; font.pixelSize:11; selectByMouse:true; onTextChanged:cursorPosition=length }
+            }
+            Label { visible:imageModelsDialog.notice.length>0; Layout.fillWidth:true; wrapMode:Text.Wrap; text:imageModelsDialog.notice; color:"#ffb676" }
+            }
         }
     }
     Dialog {
@@ -1371,6 +1504,7 @@ ApplicationWindow {
                 Chip { text: "Hugging Face"; highlight: discovery.activeTab === 2; onClicked: discovery.openTab(2) }
                 Chip { text: win.loc("Installiert", "Installed", "Yüklü"); highlight: discovery.localTab; onClicked: discovery.openTab(3) }
                 Item { Layout.fillWidth: true }
+                Chip { text:win.loc("Speicherort","Storage","Depolama"); enabled:catalog.state!=="downloading"; onClicked:{discovery.close();modelStorageDialog.open()} }
             }
             RowLayout {
                 Layout.fillWidth: true
@@ -1412,7 +1546,7 @@ ApplicationWindow {
                 Layout.fillWidth: true; wrapMode: Text.Wrap
                 visible: ["downloading", "error", "disk", "already", "saved"].indexOf(catalog.state) >= 0
                 text: catalog.state === "downloading" ? (catalog.received / 1000000000).toFixed(2) + " / " + (catalog.total / 1000000000).toFixed(2) + " GB"
-                    : catalog.state === "disk" ? win.loc("Nicht genug freier Speicher.", "Not enough disk space.", "Yeterli disk alanı yok.")
+                    : catalog.state === "disk" ? win.loc("Ordner nicht erreichbar oder zu wenig freier Speicher.", "Folder unavailable or not enough disk space.", "Klasör kullanılamıyor veya yeterli boş alan yok.")
                     : catalog.state === "error" ? win.loc("Hugging Face-Anfrage oder Download fehlgeschlagen.", "Hugging Face request or download failed.", "Hugging Face isteği veya indirme başarısız.")
                     : win.loc("Das Modell ist lokal verfügbar.", "The model is available locally.", "Model yerelde kullanılabilir.")
             }

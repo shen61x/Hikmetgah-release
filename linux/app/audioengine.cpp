@@ -1,4 +1,5 @@
 #include "audioengine.h"
+#include "modelpaths.h"
 #include <QCoreApplication>
 #include <QGuiApplication>
 #include <QClipboard>
@@ -55,9 +56,10 @@ bool writeText(const QString &path, const QByteArray &data) {
 }
 }
 AudioEngine::AudioEngine(QObject *parent) : QObject(parent) {
-    const auto env = qEnvironmentVariable("HIKMETGAH_LINUX_DATA_DIR");
-    root_ = (!env.isEmpty() && QDir::isAbsolutePath(env) ? env :
-        QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)) + "/audio-models";
+    defaultRoot_ = ModelPaths::dataRoot() + "/audio-models";
+    root_ = ModelPaths::chosen("audio", defaultRoot_);
+    QSettings paths(ModelPaths::settingFile(), QSettings::IniFormat);
+    previousRoots_ = paths.value("previousAudio").toStringList();
     const auto stored = QSettings().value("audio/model",1).toInt();
     selected_ = std::clamp(stored,0,modelCount-1);
     ticker_.setInterval(250);
@@ -96,10 +98,31 @@ AudioEngine::~AudioEngine() {
         process_.kill(); process_.waitForFinished(3000);
     }
 }
-QString AudioEngine::modelPath(int index) const { return QDir(root_).filePath(specs[index].file); }
+bool AudioEngine::changeDirectory(const QString &path){
+    if(busy_||path.isEmpty())return false;
+    if(path==root_)return true;
+    auto previous=previousRoots_;if(!previous.contains(root_))previous.append(root_);previous.removeAll(path);
+    if(!QDir().mkpath(ModelPaths::dataRoot()))return false;
+    QSettings settings(ModelPaths::settingFile(),QSettings::IniFormat);
+    settings.setValue("audio",path);settings.setValue("audioVolume",path==defaultRoot_?QByteArray{}:ModelPaths::volume(path));settings.setValue("previousAudio",previous);settings.sync();
+    if(settings.status()!=QSettings::NoError)return false;
+    previousRoots_=previous;root_=path;status_="idle";error_.clear();emit changed();return true;
+}
+bool AudioEngine::setDownloadDirectory(const QUrl &url){return changeDirectory(ModelPaths::folder(url));}
+bool AudioEngine::resetDownloadDirectory(){return changeDirectory(defaultRoot_);}
+QString AudioEngine::modelPath(int index) const {
+    QStringList roots{root_,defaultRoot_}; roots+=previousRoots_; roots.removeDuplicates();
+    for(const auto &root:roots){
+        if(!QDir::isAbsolutePath(root)||QFileInfo(root).isSymLink()||QFileInfo(QFileInfo(root).absolutePath()).isSymLink())continue;
+        const auto candidate=QDir(root).filePath(specs[index].file);
+        if(QFileInfo(candidate).exists()||QFileInfo(candidate).isSymLink())return candidate;
+    }
+    return QDir(root_).filePath(specs[index].file);
+}
 bool AudioEngine::available(int index) const {
-    if (QFileInfo(root_).isSymLink() || QFileInfo(QFileInfo(root_).absolutePath()).isSymLink()) return false;
     const auto dest = modelPath(index);
+    const auto folder=QFileInfo(dest).absolutePath();
+    if (QFileInfo(folder).isSymLink() || QFileInfo(QFileInfo(folder).absolutePath()).isSymLink()) return false;
     QFileInfo f(dest);
     if (!f.isFile() || f.isSymLink() || f.size() != specs[index].bytes ||
         !plainFile(dest + ".snapshot")) return false;
@@ -157,7 +180,7 @@ double AudioEngine::rate() const {
 }
 bool AudioEngine::prepare() {
     if (busy_) return false;
-    if (QFileInfo(root_).isSymLink() || QFileInfo(QFileInfo(root_).absolutePath()).isSymLink() ||
+    if ((root_!=defaultRoot_&&!ModelPaths::onSelectedVolume("audio",root_)) || QFileInfo(root_).isSymLink() || QFileInfo(QFileInfo(root_).absolutePath()).isSymLink() ||
         !QDir().mkpath(root_) || present()) {
         status_="error"; error_="destination"; emit changed(); return false;
     }
@@ -178,7 +201,7 @@ void AudioEngine::finish(const QString &state, const QString &error) {
     emit changed();
 }
 bool AudioEngine::commit(const QString &temporaryFile) {
-    const auto dest=modelPath(selected_);
+    const auto dest=QDir(root_).filePath(specs[selected_].file);
     if (!plainFile(temporaryFile) || QFileInfo(temporaryFile).size()!=specs[selected_].bytes ||
         QFileInfo(root_).isSymLink() || QFileInfo(QFileInfo(root_).absolutePath()).isSymLink() ||
         present() || QFileInfo(dest+".snapshot").isSymLink() || !QFile::rename(temporaryFile,dest)) return false;
@@ -250,9 +273,10 @@ void AudioEngine::importModel(const QUrl &url) {
     }));
 }
 bool AudioEngine::removeModel() {
-    if (busy_ || !present() || QFileInfo(root_).isSymLink() ||
-        QFileInfo(QFileInfo(root_).absolutePath()).isSymLink()) return false;
+    if (busy_ || !present()) return false;
     const auto dest=modelPath(selected_);
+    const auto folder=QFileInfo(dest).absolutePath();
+    if (QFileInfo(folder).isSymLink() || QFileInfo(QFileInfo(folder).absolutePath()).isSymLink()) return false;
     if (!plainFile(dest) || !QFile::moveToTrash(dest)) {
         status_="error"; error_="trash"; emit changed(); return false;
     }

@@ -72,6 +72,9 @@ int main(int argc, char **argv) {
     CHECK(Catalog::hubMetadata(QJsonObject{{"gguf", QJsonObject{{"arch", "sample-moe"}}}})["topology"].toString() == "MoE");
     CHECK(Catalog::hubMetadata(QJsonObject{{"gguf", QJsonObject{{"architecture", "qwen3"}}}})["topology"].toString() == "Dense");
     CHECK(Catalog::hubMetadata(QJsonObject{{"gguf", QJsonObject{{"architecture", "qwen3moe"}}}})["topology"].toString() == "MoE");
+    CHECK(Catalog::hubMetadata(QJsonObject{{"gguf", QJsonObject{{"architecture", "qwen35"}}}})["topology"].toString() == "Dense");
+    CHECK(Catalog::hubMetadata(QJsonObject{{"gguf", QJsonObject{{"architecture", "qwen35moe"}}}})["topology"].toString() == "MoE");
+    CHECK(Catalog::hubMetadata(QJsonObject{{"gguf", QJsonObject{{"architecture", "gemma4"}}}})["topology"].toString().isEmpty());
     QTemporaryDir tmp;
     CHECK(tmp.isValid());
     CHECK(QDir(tmp.path()).mkdir("models"));

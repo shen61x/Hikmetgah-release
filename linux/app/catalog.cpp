@@ -1,5 +1,6 @@
 #include "catalog.h"
 #include "modelinfo.h"
+#include "modelpaths.h"
 #include <QDir>
 #include <QFileInfo>
 #include <QDateTime>
@@ -56,7 +57,10 @@ Catalog::Catalog(QObject *parent) : QObject(parent) {
 
     const auto env = qEnvironmentVariable("HIKMETGAH_LINUX_DATA_DIR");
     const bool isolated = !env.isEmpty() && QDir::isAbsolutePath(env);
-    directory_ = (isolated ? env : QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)) + "/models";
+    defaultDirectory_ = ModelPaths::dataRoot() + "/models";
+    directory_ = ModelPaths::chosen("text", defaultDirectory_);
+    QSettings paths(ModelPaths::settingFile(), QSettings::IniFormat);
+    previousDirectories_ = paths.value("previousText").toStringList();
     if (!isolated) {
         auto xdg = qEnvironmentVariable("XDG_DATA_HOME");
         if (!QDir::isAbsolutePath(xdg)) xdg = QDir::homePath() + "/.local/share";
@@ -130,7 +134,7 @@ QString Catalog::gpuInfo() const {
 // Only GGUF architectures with separate, known expert architecture identifiers.
 // Do not guess from generic labels or from the absence of an expert count.
 static bool explicitDenseArchitecture(const QString &arch) {
-    return arch == "qwen2" || arch == "qwen3";
+    return arch == "qwen2" || arch == "qwen3" || arch == "qwen35" || arch == "qwen3vl";
 }
 // Explicitly labelled hints, not confirmed topology or parameter counts.
 static QVariantMap nameMetadata(const QString &name) {
@@ -414,15 +418,45 @@ QString Catalog::bundleDirectory(const QVariantMap &v) const {
     return QDir(directory_).filePath(QString::fromLatin1(
         QCryptographicHash::hash(seed.toUtf8(), QCryptographicHash::Sha256).toHex().left(24)));
 }
+bool Catalog::changeDirectory(const QString &path) {
+    if (transfer_ || path.isEmpty()) return false;
+    if (path == directory_) return true;
+    auto previous = previousDirectories_;
+    if (!previous.contains(directory_)) previous.append(directory_);
+    previous.removeAll(path);
+    if (!QDir().mkpath(ModelPaths::dataRoot())) return false;
+    QSettings settings(ModelPaths::settingFile(), QSettings::IniFormat);
+    settings.setValue("text", path);
+    settings.setValue("textVolume", path==defaultDirectory_?QByteArray{}:ModelPaths::volume(path));
+    settings.setValue("previousText", previous);
+    settings.sync();
+    if (settings.status()!=QSettings::NoError) return false;
+    previousDirectories_ = previous;
+    directory_ = path;
+    refreshLocal(); emit changed(); return true;
+}
+bool Catalog::setDownloadDirectory(const QUrl &url) { return changeDirectory(ModelPaths::folder(url)); }
+bool Catalog::resetDownloadDirectory() { return changeDirectory(defaultDirectory_); }
 QVariantList Catalog::modelDirectories() const {
     QVariantList out;
-    if (QFileInfo(directory_).isSymLink()) return out;
-    if (QFileInfo(directory_).isDir()) out.append(QVariantMap{{"sizePath", directory_}, {"removable", true}});
-    static const QRegularExpression key("^[a-f0-9]{24}$");
-    for (const auto &f : QDir(directory_).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks))
-        if (key.match(f.fileName()).hasMatch()) out.append(QVariantMap{{"sizePath", f.absoluteFilePath()}, {"removable", true}});
-    if (!external_.isEmpty() && QFileInfo(external_).isDir() && !QFileInfo(external_).isSymLink())
-        out.append(QVariantMap{{"sizePath", external_}, {"removable", false}});
+    QSet<QString> seen;
+    const auto scan = [&](const QString &path, bool removable, bool bundles) {
+        const QFileInfo root(path);
+        if (!QDir::isAbsolutePath(path) || !root.isDir() || root.isSymLink() || seen.contains(root.canonicalFilePath())) return;
+        seen.insert(root.canonicalFilePath());
+        out.append(QVariantMap{{"sizePath", path}, {"removable", removable}});
+        if (!bundles) return;
+        static const QRegularExpression key("^[a-f0-9]{24}$");
+        for (const auto &f : QDir(path).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks))
+            if (key.match(f.fileName()).hasMatch() && !seen.contains(f.canonicalFilePath())) {
+                seen.insert(f.canonicalFilePath());
+                out.append(QVariantMap{{"sizePath", f.absoluteFilePath()}, {"removable", removable}});
+            }
+    };
+    scan(directory_, true, true);
+    scan(defaultDirectory_, false, true);
+    for (const auto &path : previousDirectories_) scan(path, false, true);
+    scan(external_, false, false);
     return out;
 }
 QString Catalog::localFile(const QVariantMap &variant) const {
@@ -436,7 +470,7 @@ QString Catalog::localFile(const QVariantMap &variant) const {
             const auto p = e.toMap();
             const auto name = p["name"].toString();
             auto candidate = dir.filePath(name);
-            if (!realFile(candidate, p["bytes"].toLongLong()) && dir.path() == directory_ && parts.size() == 1) {
+            if (!realFile(candidate, p["bytes"].toLongLong()) && parts.size() == 1) {
                 const auto seed = variant["repo"].toString() + "@" + variant["revision"].toString() + ":" + p["path"].toString();
                 const auto old = QCryptographicHash::hash(seed.toUtf8(), QCryptographicHash::Sha256).toHex().left(12);
                 candidate = dir.filePath(QString::fromLatin1(old) + "-" + name);
@@ -519,7 +553,7 @@ void Catalog::download(int i) {
     groupRepo_ = v["repo"].toString(); groupRevision_ = v["revision"].toString();
     groupDir_ = bundleDirectory(v); activeVariant_ = v;
     total_ = v["bytes"].toLongLong(); received_ = 0; partIndex_ = 0;
-    if (QFileInfo(directory_).isSymLink() || QFileInfo(groupDir_).isSymLink() || !QDir().mkpath(groupDir_)) {
+    if ((directory_ != defaultDirectory_ && !ModelPaths::onSelectedVolume("text",directory_)) || QFileInfo(directory_).isSymLink() || QFileInfo(groupDir_).isSymLink() || !QDir().mkpath(groupDir_)) {
         state_ = "disk"; emit changed(); return;
     }
     qint64 missing = 0;

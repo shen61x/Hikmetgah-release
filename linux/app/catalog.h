@@ -1,5 +1,6 @@
 #pragma once
 #include <QObject>
+#include <QUrl>
 #include <QNetworkAccessManager>
 #include <QPointer>
 #include <QNetworkReply>
@@ -14,6 +15,7 @@
 
 class Catalog final : public QObject {
     Q_OBJECT
+    Q_PROPERTY(QString downloadDirectory READ downloadDirectory NOTIFY changed)
     Q_PROPERTY(QVariantList items READ items NOTIFY changed)
     Q_PROPERTY(QVariantList installed READ installed NOTIFY changed)
     Q_PROPERTY(QString state READ state NOTIFY changed)
@@ -27,6 +29,9 @@ class Catalog final : public QObject {
     Q_PROPERTY(QString gpuInfo READ gpuInfo CONSTANT)
 public:
     explicit Catalog(QObject *parent = nullptr);
+    QString downloadDirectory() const { return directory_; }
+    Q_INVOKABLE bool setDownloadDirectory(const QUrl &folder);
+    Q_INVOKABLE bool resetDownloadDirectory();
     QVariantList items() const { return items_; }
     QVariantList installed() const;
     double ramGiB() const { return double(ramBytes_) / 1073741824.0; }
@@ -75,7 +80,9 @@ private:
     QVariantMap localMetadata(const QString &path) const;
     int generation_ = 0;
     qint64 ramBytes_ = 0;
-    QString directory_, external_, state_ = "idle", target_, groupDir_, groupRepo_, groupRevision_;
+    QString directory_, defaultDirectory_, external_, state_ = "idle", target_, groupDir_, groupRepo_, groupRevision_;
+    QStringList previousDirectories_;
+    bool changeDirectory(const QString &path);
     QVariantList queue_;
     QVariantMap activeVariant_;
     int partIndex_ = 0;
