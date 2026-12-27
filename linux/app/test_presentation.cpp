@@ -42,5 +42,15 @@ int main(int argc,char **argv) {
     CHECK(file.setPermissions(QFileDevice::ReadOwner|QFileDevice::WriteOwner|QFileDevice::ExeOwner));
     CHECK(RuntimePath::select({},appdir)==engine);
     CHECK(RuntimePath::select("/explicit/engine",appdir)=="/explicit/engine");
+    CHECK(QFile::remove(engine));
+    const auto home=layout.filePath("home"), data=layout.filePath("data"), local=QDir(home).filePath(".local/bin/llama-server");
+    CHECK(QDir().mkpath(QFileInfo(local).absolutePath()));
+    QFile userEngine(local);CHECK(userEngine.open(QIODevice::WriteOnly));userEngine.write("#!/bin/sh\nexit 0\n");userEngine.close();
+    CHECK(userEngine.setPermissions(QFileDevice::ReadOwner|QFileDevice::WriteOwner|QFileDevice::ExeOwner));
+    CHECK(RuntimePath::select({},appdir,data,home)==local);
+    const auto managed=RuntimePath::managed(data);CHECK(QDir().mkpath(QFileInfo(managed).absolutePath()));CHECK(QFile::copy(local,managed));
+    CHECK(RuntimePath::select({},appdir,data,home)==managed);
+    CHECK(QFile::remove(managed));CHECK(RuntimePath::select({},appdir,data,home)==local);
+
     return 0;
 }
