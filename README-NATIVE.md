@@ -24,7 +24,7 @@ bash install-linux.sh --deps
 On Omarchy/CachyOS, the suggested packages include the distribution's Qt Multimedia FFmpeg backend. If the required packages are missing, use the displayed pacman command once before running the installer. Qt 6.8 or newer is required, together with a C++17 compiler, CMake, Ninja, Qt
 Multimedia and its QML/platform/image plugins. Debian 13 x86-64 is the reference
 test environment. Arch-family (Omarchy/CachyOS) package suggestions are provided,
-but the native installer has not yet been tested on those machines. The older
+and the native installer has been tested on Omarchy (Arch-family); CachyOS remains untested. The older
 private AppImage test does not certify this new distribution. Older Linux Mint
 releases may not provide Qt 6.8 in their standard package repositories.
 
@@ -45,8 +45,7 @@ AppImage file. The temporary compile output is removed automatically.
 
 ## Local inference engines
 
-The app can use an existing compatible local llama.cpp server. New users who
-need the CPU engine may explicitly fetch the official pinned package. The
+The app detects compatible existing llama.cpp engines in the native runtime directory, common user-local/system locations, or PATH. In the model menu select **llama.cpp engine**. If the engine is missing, the model switch opens this dialog; select an existing executable or explicitly download/install the verified CPU runtime without sudo. The older AppImage bundled its engine internally, which is not independently available to a native installation. Existing models/chats are not downloaded again. GPU engines can be selected manually. New users who need the CPU engine can also explicitly fetch the official pinned package. The
 commands below are optional and have separate downloads; nothing downloads
 by launching the native app. Do not select an engine if one is already installed
 and working.
