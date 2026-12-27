@@ -8,7 +8,7 @@ ApplicationWindow {
     id: win
     visible: true
     width: 1000; height: 700
-    minimumWidth: 720; minimumHeight: 470
+    minimumWidth: 420; minimumHeight: 420
     title: "Hikmetgâh"
     color: "#0c121d"
     property color ink: "#0c121d"
@@ -30,11 +30,20 @@ ApplicationWindow {
     property bool textArea: !audioArea && !videoArea && studio.area !== "images"
     property bool imageArea: !audioArea && !videoArea && studio.area === "images"
     property bool waitingForAudioStop: false
+    property string lastRuntimeStatus: ""
+    function startLocalModel() { if (studio.runtimePath.length === 0) runtimeDialog.open(); else studio.startServer() }
     function requestAudio() {
         if (studio.ownsServer) { waitingForAudioStop = true; studio.stopServer() }
         else audioEngine.transcribe()
     }
-    property bool sidebarVisible: true
+    readonly property bool compact: width < 870
+    property bool wideSidebarOpen: true
+    property bool compactSidebarOpen: false
+    readonly property bool sidebarVisible: compact ? compactSidebarOpen : wideSidebarOpen
+    readonly property bool narrowControls: mainColumn.width < 510
+    function toggleSidebar() { if (compact) compactSidebarOpen = !compactSidebarOpen; else wideSidebarOpen = !wideSidebarOpen }
+    function closeCompactSidebar() { if (compact) compactSidebarOpen = false }
+    onCompactChanged: compactSidebarOpen = false
     property bool reducedMotion: false
     property string imagePrompt: ""
     property bool waitingForTextStop: false
@@ -141,6 +150,9 @@ ApplicationWindow {
     Connections {
         target: studio
         function onChanged() {
+            if (studio.status === "runtimeMissing" && win.lastRuntimeStatus !== "runtimeMissing")
+                Qt.callLater(function(){ runtimeDialog.open() })
+            win.lastRuntimeStatus=studio.status
             if (win.waitingForAudioStop && !studio.ownsServer) {
                 win.waitingForAudioStop = false
                 Qt.callLater(audioEngine.transcribe)
@@ -337,14 +349,24 @@ ApplicationWindow {
         }
     }
 
-    RowLayout {
+    Item {
+        id: appShell
         anchors.fill: parent
-        anchors.margins: 12
-        spacing: 12
+        anchors.margins: win.compact ? 8 : 12
 
+        Rectangle {
+            objectName: "sidebarBackdrop"
+            anchors.fill: parent; z: 2
+            visible: win.compact && win.sidebarVisible
+            color: "#80101624"
+            MouseArea { anchors.fill: parent; onClicked: win.closeCompactSidebar() }
+        }
         Glass {
-            Layout.preferredWidth: 230
-            Layout.fillHeight: true
+            id: sidebarPanel
+            objectName: "sidebarPanel"
+            anchors.left: parent.left; anchors.top: parent.top; anchors.bottom: parent.bottom
+            width: Math.min(230, parent.width - 44)
+            z: 3
             visible: win.sidebarVisible
             color: "#e0141c2b"
             ColumnLayout {
@@ -356,7 +378,8 @@ ApplicationWindow {
                         Label { text: "Hikmetgâh"; font.pixelSize: 20; font.bold: true; color: win.fg }
                         Label { text: win.loc("LOKALER ARBEITSPLATZ", "LOCAL WORKSPACE", "YEREL ÇALIŞMA ALANI"); color: win.subdued; font.pixelSize: 9; font.letterSpacing: 0.9 }
                     }
-                    Chip { text: "◎"; quiet: true; onClicked: languages.popup(); Accessible.name: win.loc("Sprache", "Language", "Dil") }
+                    Chip { text: "◎"; quiet: true; leftPadding: 6; rightPadding: 6; onClicked: languages.popup(); Accessible.name: win.loc("Sprache", "Language", "Dil") }
+                    Chip { objectName: "sidebarCloseButton"; text: "‹"; quiet: true; leftPadding: 6; rightPadding: 6; onClicked: win.toggleSidebar(); Accessible.name: win.loc("Seitenleiste schließen", "Close sidebar", "Kenar çubuğunu kapat") }
                 }
                 Chip {
                     objectName: "newConversation"
@@ -365,7 +388,7 @@ ApplicationWindow {
                     text: win.loc("+ Neuer Chat", "+ New chat", "+ Yeni sohbet")
                     highlight: true
                     enabled: !studio.busy && !studio.importing && !chatImages.running && !win.waitingForChatImageStop
-                    onClicked: { studio.newChat(); composer.forceActiveFocus() }
+                    onClicked: { studio.newChat(); win.closeCompactSidebar(); composer.forceActiveFocus() }
                 }
                 ColumnLayout {
                     objectName: "workspaceNavigation"
@@ -375,10 +398,14 @@ ApplicationWindow {
                         Layout.fillWidth: true; color: win.subdued
                         text: win.loc("Arbeitsbereich", "Workspace", "Çalışma alanı")
                     }
-                    Chip { text: "Chat"; Layout.fillWidth: true; highlight: win.textArea && studio.area === "chat"; onClicked: { win.audioArea = false; win.videoArea = false; studio.area = "chat" } }
-                    Chip { text: "Coding"; Layout.fillWidth: true; highlight: win.textArea && studio.area === "coding"; onClicked: { win.audioArea = false; win.videoArea = false; studio.area = "coding" } }
+                    RowLayout {
+                        objectName: "workspaceTabs"
+                        Layout.fillWidth: true; spacing: 4
+                        Chip { objectName: "chatWorkspace"; text: "Chat"; leftPadding: 8; rightPadding: 8; implicitHeight: 30; Layout.fillWidth: true; Layout.minimumWidth: 0; highlight: win.textArea && studio.area === "chat"; onClicked: { win.audioArea = false; win.videoArea = false; studio.area = "chat"; win.closeCompactSidebar() } }
+                        Chip { objectName: "codingWorkspace"; text: "Coding"; leftPadding: 8; rightPadding: 8; implicitHeight: 30; Layout.fillWidth: true; Layout.minimumWidth: 0; highlight: win.textArea && studio.area === "coding"; onClicked: { win.audioArea = false; win.videoArea = false; studio.area = "coding"; win.closeCompactSidebar() } }
+                        Chip { objectName: "audioWorkspace"; text: win.loc("Audio","Audio","Ses"); leftPadding: 8; rightPadding: 8; implicitHeight: 30; Layout.fillWidth: true; Layout.minimumWidth: 0; highlight: win.audioArea; onClicked: { win.videoArea = false; win.audioArea = true; win.closeCompactSidebar() } }
+                    }
                     Chip { visible: false; text: win.loc("Bilder", "Images", "Görseller"); Layout.fillWidth: true; highlight: win.imageArea; onClicked: { win.audioArea = false; win.videoArea = false; studio.area = "images" } }
-                    Chip { objectName: "audioWorkspace"; text: win.loc("Audio","Audio","Ses"); Layout.fillWidth: true; highlight: win.audioArea; onClicked: { win.videoArea = false; win.audioArea = true } }
                     Chip { objectName:"videoWorkspace"; visible:false; text:"Video"; Layout.fillWidth:true;highlight:win.videoArea;onClicked:{win.audioArea=false;win.videoArea=true} }
                 }
                 Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: win.edge }
@@ -414,7 +441,7 @@ ApplicationWindow {
                             Layout.fillWidth: true; quiet: true
                             highlight: studio.activeId === historyRow.modelData.id
                             text: historyRow.modelData.title
-                            onClicked: studio.selectChat(historyRow.modelData.id)
+                            onClicked: { studio.selectChat(historyRow.modelData.id); win.closeCompactSidebar() }
                         }
                     }
                 }
@@ -427,16 +454,24 @@ ApplicationWindow {
             }
         }
         ColumnLayout {
-            Layout.fillWidth: true; Layout.fillHeight: true; spacing: 10
+            id: mainColumn
+            objectName: "mainColumn"
+            anchors.fill: parent
+            anchors.leftMargin: !win.compact && win.sidebarVisible ? sidebarPanel.width + 12 : 0
+            spacing: 10
             Glass {
-                Layout.fillWidth: true; Layout.preferredHeight: 60
+                objectName: "mainHeader"
+                Layout.fillWidth: true; Layout.minimumWidth: 0; Layout.preferredHeight: 60
                 RowLayout {
                     anchors.fill: parent; anchors.leftMargin: 12; anchors.rightMargin: 12
-                    spacing: 8
+                    spacing: win.narrowControls ? 4 : 8
                     Chip {
-                        text: "◫"; quiet: true
-                        Accessible.name: win.loc("Seitenleiste", "Sidebar", "Kenar çubuğu")
-                        onClicked: win.sidebarVisible = !win.sidebarVisible
+                        objectName: "sidebarToggleButton"
+                        text: "☰"; quiet: true; highlight: win.sidebarVisible
+                        leftPadding: 9; rightPadding: 9
+                        Accessible.name: win.sidebarVisible ? win.loc("Seitenleiste schließen", "Close sidebar", "Kenar çubuğunu kapat") : win.loc("Seitenleiste öffnen", "Open sidebar", "Kenar çubuğunu aç")
+                        ToolTip.visible: hovered; ToolTip.text: Accessible.name
+                        onClicked: win.toggleSidebar()
                     }
                     Label {
                         visible: win.imageArea
@@ -458,17 +493,18 @@ ApplicationWindow {
                     Chip {
                         id: textModelButton
                         objectName: "textModelMenuButton"
-                        Layout.maximumWidth: 215
+                        Layout.minimumWidth: 64; Layout.maximumWidth: 215; Layout.fillWidth: true
                         enabled: !studio.busy && !studio.modelTransition
                         text: (studio.modelName || win.loc("Modell auswählen", "Choose model", "Model seç")) + " ▾"
                         visible: win.textArea
                         onClicked: modelMenu.popup(textModelButton,0,textModelButton.height)
                     }
-                    Item { visible: win.textArea; Layout.fillWidth: true }
+                    Item { visible: win.textArea && !win.narrowControls; Layout.fillWidth: true; Layout.minimumWidth: 0 }
                     Chip {
                         objectName: "imageModelsButton"
                         visible: win.textArea && studio.area === "chat"
-                        text: win.loc("Bildmodelle","Image models","Görsel modelleri") + (chatImages.available ? " ✓" : " ▾")
+                        text: (win.narrowControls ? win.loc("Bilder","Images","Görseller") : win.loc("Bildmodelle","Image models","Görsel modelleri")) + (chatImages.available ? " ✓" : " ▾")
+                        Accessible.name: win.loc("Bildmodelle","Image models","Görsel modelleri")
                         onClicked: imageModelsDialog.open()
                     }
                     Label {
@@ -483,7 +519,8 @@ ApplicationWindow {
                         onClicked: hardwareDialog.open()
                     }
                     Label {
-                        visible: win.textArea
+                        visible: win.textArea && !win.narrowControls
+                        Layout.minimumWidth: 0; Layout.maximumWidth: 110; elide: Text.ElideRight
                         color: win.subdued
                         text: studio.modelTransition ? win.statusText() : studio.ownsServer ? win.loc("An","On","Açık") : studio.ready ? win.loc("Extern","External","Harici") : win.loc("Aus","Off","Kapalı")
                         font.pixelSize:12
@@ -493,7 +530,7 @@ ApplicationWindow {
                         objectName: "modelPowerButton"
                         visible: win.textArea
                         checked: studio.ownsServer && studio.status !== "stopping"
-                        enabled: !studio.modelTransition && (!studio.ready || studio.ownsServer)
+                        enabled: !studio.modelTransition && !studio.runtimeInstalling && (!studio.ready || studio.ownsServer)
                         Accessible.name: win.loc("Modell starten oder stoppen","Start or stop model","Modeli başlat veya durdur")
                         indicator: Rectangle {
                             implicitWidth: 42; implicitHeight: 23
@@ -505,7 +542,7 @@ ApplicationWindow {
                                 color:"#f2f4fb"
                             }
                         }
-                        onClicked: studio.ownsServer ? studio.stopServer() : studio.startServer()
+                        onClicked: studio.ownsServer ? studio.stopServer() : win.startLocalModel()
                     }
                 }
             }
@@ -862,7 +899,8 @@ ApplicationWindow {
 
             Glass {
                 visible: win.textArea
-                Layout.fillWidth: true; Layout.preferredHeight: (studio.attachments.length > 0 ? 140 : 113) + (chatImages.references.length>0 ? 42:0) + 32
+                objectName: "composerPanel"
+                Layout.fillWidth: true; Layout.minimumWidth: 0; Layout.preferredHeight: (studio.attachments.length > 0 ? 140 : 113) + (chatImages.references.length>0 ? 42:0) + 32
                 color: "#e01b2639"
                 ColumnLayout {
                     anchors.fill: parent; anchors.margins: 9; spacing: 4
@@ -889,10 +927,10 @@ ApplicationWindow {
                     RowLayout {
                         Layout.fillWidth:true
                         Chip {quiet:true;text:win.loc("Bild-Workflow","Image workflow","Görsel iş akışı")+" ▾";enabled:!chatImages.running&&!studio.busy;onClicked:chatImageModes.popup()}
-                        Label {text:win.imageWorkflow;color:win.subdued;font.pixelSize:11}
+                        Label {visible:!win.narrowControls;text:win.imageWorkflow;color:win.subdued;font.pixelSize:11}
                         Chip {quiet:true;text:win.loc("Bild hinzufügen","Add image","Görsel ekle");enabled:!chatImages.running&&!studio.busy&&chatImages.references.length<2;onClicked:chatImageReference.open()}
                         Item {Layout.fillWidth:true}
-                        Label {text:win.imageStatus();color:win.subdued;Layout.maximumWidth:310;elide:Text.ElideRight;font.pixelSize:11}
+                        Label {text:win.imageStatus();color:win.subdued;Layout.minimumWidth:0;Layout.maximumWidth:310;Layout.fillWidth:true;elide:Text.ElideRight;font.pixelSize:11}
                     }
                     RowLayout {
                         visible:chatImages.references.length>0
@@ -940,8 +978,8 @@ ApplicationWindow {
                     }
                     RowLayout {
                         Layout.fillWidth: true; spacing: 5
-                        Chip { quiet: true; text: win.loc("Anhängen", "Attach", "Dosya ekle"); enabled: !studio.busy && !studio.importing && !chatImages.running && !win.waitingForChatImageStop; onClicked: attachmentFile.open() }
-                        Chip { quiet: true; text: win.loc("Einstellungen", "Settings", "Ayarlar"); onClicked: settings.open() }
+                        Chip { quiet: true; text: win.narrowControls ? "+" : win.loc("Anhängen", "Attach", "Dosya ekle"); Accessible.name: win.loc("Anhängen", "Attach", "Dosya ekle"); ToolTip.visible: hovered; ToolTip.text: Accessible.name; enabled: !studio.busy && !studio.importing && !chatImages.running && !win.waitingForChatImageStop; onClicked: attachmentFile.open() }
+                        Chip { quiet: true; text: win.narrowControls ? "⚙" : win.loc("Einstellungen", "Settings", "Ayarlar"); Accessible.name: win.loc("Einstellungen", "Settings", "Ayarlar"); ToolTip.visible: hovered; ToolTip.text: Accessible.name; onClicked: settings.open() }
                         Chip {
                             quiet: true
                             text: studio.reasoning === "off" ? win.loc("Aus", "Off", "Kapalı") : studio.reasoning === "low" ?
@@ -951,12 +989,13 @@ ApplicationWindow {
                         }
                         Item { Layout.fillWidth: true }
                         Label {
-                            Layout.maximumWidth: 260
+                            Layout.minimumWidth: 0; Layout.maximumWidth: 260; Layout.fillWidth: true
                             text: studio.importing ? win.loc("Dateien werden gelesen …", "Reading files …", "Dosyalar okunuyor …") :
                                 (studio.status.startsWith("attachment") || studio.status === "contextTooSmall" || studio.status === "countingTokens" || studio.status === "modelNotReady" || studio.status === "externalServerActive" || studio.modelTransition) ? win.statusText() : studio.metrics || win.statusText()
                             color: win.subdued; font.pixelSize: 11; elide: Text.ElideRight
                         }
                         Chip {
+                            objectName: "sendButton"
                             text: studio.busy || chatImages.running || win.waitingForChatImageStop ? win.loc("Stopp", "Stop", "Durdur") : "↑"
                             highlight: true
                             enabled: studio.busy || chatImages.running || win.waitingForChatImageStop || (!studio.importing && (chatImages.shouldGenerate(composer.text,win.imageWorkflow) || (studio.ready && (composer.text.trim().length > 0 || studio.attachments.length > 0))))
@@ -1337,10 +1376,47 @@ ApplicationWindow {
             onTriggered: Qt.callLater(function(){ modelFile.open() })
         }
         MenuItem {
+            objectName: "runtimeEngineAction"
+            text: win.loc("llama.cpp Engine …","llama.cpp engine …","llama.cpp motoru …")
+            onTriggered: Qt.callLater(function(){ runtimeDialog.open() })
+        }
+        MenuItem {
             objectName:"checkLocalServerAction"
             text:win.loc("Lokalen Server prüfen","Check local server","Yerel sunucuyu denetle")
             enabled:!studio.busy && !studio.modelTransition
             onTriggered:Qt.callLater(function(){ serverCheck.open(); studio.probe() })
+        }
+    }
+    FileDialog {
+        id: runtimeFile
+        title: win.loc("Vorhandenen llama-server wählen","Choose existing llama-server","Mevcut llama-server seç")
+        options: FileDialog.DontUseNativeDialog | FileDialog.ReadOnly
+        onAccepted: runtimeDialog.notice=studio.selectRuntime(selectedFile)?"":win.loc("Bitte eine ausführbare llama-server-Datei wählen.","Choose an executable llama-server file.","Çalıştırılabilir llama-server dosyası seçin.")
+    }
+    Dialog {
+        id: runtimeDialog
+        objectName: "runtimeEngineDialog"
+        anchors.centerIn: parent
+        width: Math.min(540,win.width-24); height: Math.min(win.height-32, runtimeContent.implicitHeight+76)
+        title: win.loc("Lokale llama.cpp Engine","Local llama.cpp engine","Yerel llama.cpp motoru")
+        modal: true; standardButtons: Dialog.Close
+        property string notice: ""
+        ScrollView {
+            anchors.fill: parent; clip:true; contentWidth:availableWidth
+            ColumnLayout {
+                id: runtimeContent; width:parent.width; spacing: 10
+                Label { Layout.fillWidth:true; wrapMode:Text.Wrap; color:studio.runtimePath.length?win.mint:win.subdued; text:studio.runtimePath.length?win.loc("Engine gefunden","Engine detected","Motor bulundu"):win.loc("Keine llama.cpp Engine gefunden. Wähle eine vorhandene Engine oder installiere die offizielle CPU-Version.","No llama.cpp engine found. Select an existing engine or install the official CPU version.","llama.cpp motoru bulunamadı. Mevcut motoru seçin veya resmi CPU sürümünü kurun.") }
+                Label { objectName: "runtimeDetectedPath"; Layout.fillWidth:true; visible:studio.runtimePath.length>0; wrapMode:Text.WrapAnywhere; color:win.subdued; text:studio.runtimePath }
+                Button { objectName:"runtimeSelectButton"; Layout.fillWidth:true; enabled:!studio.ownsServer&&!studio.busy&&!studio.modelTransition&&!studio.runtimeInstalling; text:win.loc("Vorhandene Engine auswählen","Choose existing engine","Mevcut motoru seç");onClicked:runtimeFile.open() }
+                Button { objectName:"runtimeResetButton"; Layout.fillWidth:true; enabled:!studio.ownsServer&&!studio.busy&&!studio.modelTransition&&!studio.runtimeInstalling; text:win.loc("Automatisch erkennen","Detect automatically","Otomatik algıla");onClicked:studio.resetRuntime() }
+                Label { Layout.fillWidth:true; wrapMode:Text.Wrap; color:win.subdued; text:win.loc("Die Installation lädt nur die geprüfte llama.cpp CPU-Engine von GitHub. Modelle und Chats bleiben unverändert. Eine vorhandene GPU-Engine wird nicht ersetzt.","Installation downloads only the verified llama.cpp CPU engine from GitHub. Models and chats remain untouched. Existing GPU engines are not replaced.","Kurulum yalnızca doğrulanmış llama.cpp CPU motorunu GitHub'dan indirir. Modeller ve sohbetler korunur; mevcut GPU motoru değiştirilmez.") }
+                Button { objectName:"runtimeInstallButton"; Layout.fillWidth:true; visible:studio.runtimePath.length===0; enabled:!studio.runtimeInstalling&&!studio.ownsServer&&!studio.busy&&!studio.modelTransition; text:win.loc("CPU-Engine herunterladen und installieren","Download and install CPU engine","CPU motorunu indir ve kur");onClicked:studio.installRuntime() }
+                ProgressBar { Layout.fillWidth:true; visible:studio.runtimeInstalling; indeterminate:true }
+                Button { visible:studio.runtimeInstalling; Layout.fillWidth:true; text:win.loc("Abbrechen","Cancel","İptal");onClicked:studio.cancelRuntimeInstall() }
+                Label { Layout.fillWidth:true; wrapMode:Text.Wrap; color:win.subdued; text:studio.runtimeInstallStatus==="installing"?win.loc("Engine wird installiert …","Installing engine …","Motor kuruluyor …"):studio.runtimeInstallStatus==="ready"?win.loc("Engine bereit. Du kannst dein Modell starten.","Engine ready. You can start your model.","Motor hazır. Modelinizi başlatabilirsiniz."):studio.runtimeInstallStatus==="failed"?win.loc("Installation fehlgeschlagen. Prüfe die Meldung.","Installation failed. Check the message.","Kurulum başarısız. Mesajı kontrol edin."):studio.runtimeInstallStatus==="cancelled"?win.loc("Abgebrochen","Cancelled","İptal edildi"):"" }
+                Label { Layout.fillWidth:true; visible:studio.runtimeInstallLog.length>0; wrapMode:Text.WrapAnywhere; color:win.subdued; font.pixelSize:11; text:studio.runtimeInstallLog }
+                Label { Layout.fillWidth:true; visible:runtimeDialog.notice.length>0; wrapMode:Text.Wrap; color:"#ffb676"; text:runtimeDialog.notice }
+            }
         }
     }
     FolderDialog {
