@@ -115,6 +115,52 @@ int main(int argc, char **argv) {
     auto *editor = qobject_cast<QQuickItem *>(menu->property("editor").value<QObject *>());
     CHECK(editor && editor->width() > 0 && editor->height() > 0);
     CHECK(waitUntil([&]{return studio.ready();}));
+    if(app.arguments().contains("--tiling-ui")) {
+        auto item = [&](const char *name){return win->findChild<QQuickItem *>(name);};
+        auto *panel = item("sidebarPanel"), *main = item("mainColumn"), *toggle = item("sidebarToggleButton"), *close = item("sidebarCloseButton"), *tabs = item("workspaceTabs"), *chat = item("chatWorkspace"), *coding = item("codingWorkspace"), *audioTab = item("audioWorkspace");
+        auto *select = item("textModelMenuButton"), *imageButton = item("imageModelsButton"), *power=item("modelPowerButton"), *send=item("sendButton");
+        CHECK(panel&&main&&toggle&&close&&tabs&&chat&&coding&&audioTab&&select&&imageButton&&power&&send);
+        auto fits = [&](QQuickItem *x){const auto r=x->mapRectToScene(QRectF(0,0,x->width(),x->height())); return x->isVisible() && r.left()>=-1 && r.right()<=win->width()+1 && r.top()>=-1 && r.bottom()<=win->height()+1 && r.width()>0 && r.height()>0;};
+        CHECK(panel->isVisible());
+        CHECK(fits(chat)&&fits(coding)&&fits(audioTab));
+        CHECK(chat->width()<90&&coding->width()<90&&audioTab->width()<90);
+        QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,centerOf(close));
+        CHECK(waitUntil([&]{return !panel->isVisible();}));
+        QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,centerOf(toggle));
+        CHECK(waitUntil([&]{return panel->isVisible();}));
+        for (int w : {621,450}) {
+            win->resize(w,750);
+            CHECK(waitUntil([&]{return win->width()==w&&!panel->isVisible();}));
+            QTest::qWait(100);
+            CHECK(fits(toggle)&&fits(select)&&fits(imageButton)&&fits(power)&&fits(editor)&&fits(send));
+            const auto before=main->width();
+            QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,centerOf(toggle));
+            CHECK(waitUntil([&]{return panel->isVisible();}));
+            CHECK(qAbs(main->width()-before)<1&&fits(close)&&fits(chat)&&fits(coding)&&fits(audioTab));
+            QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,centerOf(close));
+            CHECK(waitUntil([&]{return !panel->isVisible();}));
+        }
+        win->resize(1000,700);
+        CHECK(waitUntil([&]{return panel->isVisible();}));
+        return 0;
+    }
+    if(app.arguments().contains("--runtime-ui")) {
+        auto *action=win->findChild<QObject *>("runtimeEngineAction"), *dialog=win->findChild<QObject *>("runtimeEngineDialog");
+        CHECK(action&&dialog);
+        CHECK(QFile::exists(":/install-engines.sh")&&QFile::exists(":/packaging/build-llama-runtime.sh"));
+        CHECK(QMetaObject::invokeMethod(action,"triggered"));
+        CHECK(waitUntil([&]{return dialog->property("visible").toBool();}));
+        QFile local(tmp.filePath("llama-server"));CHECK(local.open(QIODevice::WriteOnly));local.write("#!/bin/sh\nexit 0\n");local.close();
+        CHECK(local.setPermissions(QFileDevice::ReadOwner|QFileDevice::WriteOwner|QFileDevice::ExeOwner));
+        CHECK(studio.selectRuntime(QUrl::fromLocalFile(local.fileName())));
+        CHECK(studio.runtimePath()==local.fileName());
+        auto *label=win->findChild<QObject *>("runtimeDetectedPath");CHECK(label&&label->property("text").toString()==local.fileName());
+        CHECK(!studio.selectRuntime(QUrl("https://example.invalid/llama-server")));
+        Desktop restored;CHECK(restored.runtimePath()==local.fileName());
+        auto *install=win->findChild<QObject *>("runtimeInstallButton");CHECK(install&&!install->property("visible").toBool());
+        studio.resetRuntime();CHECK(studio.runtimePath()!=local.fileName());
+        return 0;
+    }
     if(app.arguments().contains("--model-storage-ui")){
         auto *button=win->findChild<QQuickItem *>("imageModelsButton");
         auto *dialog=win->findChild<QObject *>("imageModelsDialog");
