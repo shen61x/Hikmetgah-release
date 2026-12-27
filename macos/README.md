@@ -18,3 +18,7 @@ Local model startup integration test (explicit ~1.2 MB temporary llama.cpp refer
 bash test-model-startup.sh /absolute/path/to/verified/Hikmetgâh.app
 ```
 The managed runtime records the chosen GPU/CPU launch mode and the CPU fallback reason; the retry stops only its own server. GPU retry retains CPU mode if another server is still active on a <=16 GiB machine.
+
+## Offline updater fixture test
+
+`bash test-updater.sh` checks platform/version selection, GitHub digest handling and safe ZIP paths using synthetic local archives. It does not contact GitHub, execute downloaded code, or change the current installed app. The App Updates toolbar button and Settings pane offer an opt-out from the default startup checks and explicit installation. Release ZIPs must contain a single `Hikmetgâh.app` root, preserve internal framework symlinks, and use the exact asset name `Hikmetgah-Mac-<version>-AppleSilicon.zip` without ZIP64 or AppleDouble metadata. Use `zip -qry -y` from the directory containing the app. A Release asset's GitHub-reported SHA-256 digest is required.

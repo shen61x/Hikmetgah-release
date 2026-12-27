@@ -1,4 +1,5 @@
 #include "chatimage.h"
+#include "updater.h"
 #include "desktop.h"
 #include "catalog.h"
 #include "imageengine.h"
@@ -29,6 +30,7 @@ int main(int argc, char **argv) {
     QGuiApplication app(argc, argv);
     app.setApplicationName("Hikmetgâh");
     app.setOrganizationName("Hikmetgah");
+    app.setApplicationVersion("1.3.12");
     if(app.arguments().contains("--wan-bundle-smoke")){
         PictureBundle bundle("wan");
         if(!bundle.installed()||bundle.total()!=8180926784.0)return 76;
@@ -212,7 +214,9 @@ int main(int argc, char **argv) {
     }
     QObject::connect(&catalog, &Catalog::saved, &backend, &Desktop::setModelFile);
     QObject::connect(&catalog, &Catalog::useRequested, &backend, &Desktop::useModel);
+    NativeUpdater updater;
     QQmlApplicationEngine engine;
+    engine.rootContext()->setContextProperty("nativeUpdater", &updater);
     engine.rootContext()->setContextProperty("studio", &backend);
     engine.rootContext()->setContextProperty("chatImages",&chatImages);
     engine.rootContext()->setContextProperty("audioEngine", &audio);
@@ -297,5 +301,7 @@ int main(int argc, char **argv) {
         QObject::connect(window, &QQuickWindow::frameSwapped, &app, &QCoreApplication::quit);
         QTimer::singleShot(5000, &app, [&app]{ app.exit(2); });
     }
+    if (app.arguments().size() == 1 && updater.automatic())
+        QTimer::singleShot(0, &updater, &NativeUpdater::check);
     return app.exec();
 }

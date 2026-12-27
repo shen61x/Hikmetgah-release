@@ -22,7 +22,7 @@ pathlib.Path(path).write_text('#!/bin/sh\ncase " $* " in *" -ngl 99 "*) if [ -f 
 PY
 chmod 700 "$work/llama-server"
 sed 's/^@main struct QwenLokalApp:/struct QwenLokalApp:/' QwenLokal.swift > "$work/QwenLokal-Test.swift"
-files=(L10n.swift Core.swift LlamaRuntime.swift HuggingFace.swift Recommendations.swift ModelAdvisor.swift ModelPanel.swift Design.swift PictureCatalog.swift PictureReference.swift PicturePrint.swift PictureSuperResolution.swift FluxRuntime.swift ImageClipboard.swift ImageStudio.swift AudioStudio.swift VideoClip.swift VideoGIF.swift VideoGeneration.swift VideoStudio.swift DocumentWorkflow.swift PersonalContext.swift DownloadsInventory.swift PersonalFiles.swift PersonalTasks.swift ComfyStudio.swift ChatImageBridge.swift)
+files=(L10n.swift Core.swift LlamaRuntime.swift HuggingFace.swift Recommendations.swift ModelAdvisor.swift ModelPanel.swift Design.swift PictureCatalog.swift PictureReference.swift PicturePrint.swift PictureSuperResolution.swift FluxRuntime.swift ImageClipboard.swift ImageStudio.swift AudioStudio.swift VideoClip.swift VideoGIF.swift VideoGeneration.swift VideoStudio.swift DocumentWorkflow.swift PersonalContext.swift DownloadsInventory.swift PersonalFiles.swift PersonalTasks.swift ComfyStudio.swift ChatImageBridge.swift AppUpdater.swift)
 xcrun swiftc -swift-version 5 -Onone -import-objc-header ../shared/modeladvisor.h "${files[@]}" "$work/QwenLokal-Test.swift" HubEngineIntegrationSmoke.swift -o "$work/HubEngineSmoke"
 port=$(python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()')
 HIKMETGAH_LLAMA_SERVER="$work/llama-server" HIKMETGAH_TEST_GPU_FAILURE=1 "$work/HubEngineSmoke" "$work" "$real" "$port"

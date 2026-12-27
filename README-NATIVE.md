@@ -105,3 +105,7 @@ is not relicensed; see THIRD-PARTY-NOTICES.md.
 ## Verification
 
 Debian 13 x86-64, GCC 14.2, Qt 6.8.2 from official distribution packages: all 18 tests passed, including the actual native install and offscreen smoke test. Test dependencies were in an isolated SDK; no host packages were changed.
+
+## Updates
+
+Since 1.3.12 the native app checks GitHub releases at startup by default. Disable this in the update settings or check manually. A confirmed update verifies the asset SHA-256, extracts into a private directory, builds locally with the existing dependencies and Python 3, then replaces only the app binary after a smoke test. Models, chats and settings are retained. No sudo is used.

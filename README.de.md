@@ -42,3 +42,7 @@ Tiling-Layout, kompakte ausklappbare Sidebar, automatische llama.cpp-Erkennung u
 Optional: Hikmetgâh zuerst schließen, dann `bash install-engines.sh llama-vulkan` für das offizielle, SHA-256-geprüfte Vulkan-Paket ausführen. Dafür ist ein kompatibler Vulkan-Treiber nötig. Die vorhandene verwaltete CPU-Engine bleibt als Backup erhalten; die Vulkan-Engine enthält ebenfalls CPU-Backends. `bash install-engines.sh llama` bleibt die CPU-Variante. Unterstützte RAM-Optionen werden beim Modellstart automatisch erkannt. Bei Startfehlern zeigt **Log öffnen** die private Startdiagnose; Chat-Ausgaben werden nicht gespeichert.
 
 Die CPU-/GPU-Anzeige direkt unter der Modellauswahl zeigt beobachtete Prozessdaten an, etwa **GPU · Vulkan**. Eine lediglich erkannte Engine gilt nicht als Nachweis; bei unklarer oder externer Laufzeit wird dies ausdrücklich angezeigt.
+
+## Aktualisierungen
+
+Ab 1.3.12 prüft die App beim Start optional auf GitHub-Updates (standardmäßig aktiviert). Die Installation erfolgt erst nach Bestätigung. Linux-Nativupdates benötigen die bestehenden Build-Abhängigkeiten und Python 3; die geprüften Quellen werden vor dem Austausch lokal gebaut. Der macOS-Updater ist im Quellcode enthalten; Build- und Installationstests am Mac stehen noch aus. Modelle, Chats und Einstellungen bleiben erhalten.

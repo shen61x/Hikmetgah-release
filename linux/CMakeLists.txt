@@ -12,10 +12,10 @@ set_tests_properties(qt_quick_offscreen PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software" TIMEOUT 10)
 
 set(CMAKE_AUTOMOC ON)
-qt_add_executable(hikmetgah app/main.cpp app/desktop.cpp app/desktop.h app/catalog.cpp app/catalog.h app/imageengine.cpp app/imageengine.h app/chatimage.cpp app/chatimage.h app/picturebundle.cpp app/picturebundle.h app/audioengine.cpp app/audioengine.h app/videoengine.cpp app/videoengine.h app/wanengine.cpp app/wanengine.h app/presentation.h)
+qt_add_executable(hikmetgah app/main.cpp app/updater.cpp app/updater.h app/desktop.cpp app/desktop.h app/catalog.cpp app/catalog.h app/imageengine.cpp app/imageengine.h app/chatimage.cpp app/chatimage.h app/picturebundle.cpp app/picturebundle.h app/audioengine.cpp app/audioengine.h app/videoengine.cpp app/videoengine.h app/wanengine.cpp app/wanengine.h app/presentation.h)
 target_compile_features(hikmetgah PRIVATE cxx_std_17)
 target_link_libraries(hikmetgah PRIVATE Qt6::Quick Qt6::Network Qt6::Concurrent Qt6::Multimedia)
-qt_add_resources(hikmetgah "desktop_ui" PREFIX "/" FILES app/Main.qml app/AudioPane.qml app/VideoPane.qml app/preview_webkit.py packaging/setup-comfyui.sh)
+qt_add_resources(hikmetgah "desktop_ui" PREFIX "/" FILES app/Main.qml app/AudioPane.qml app/VideoPane.qml app/preview_webkit.py packaging/setup-comfyui.sh packaging/extract-update.py)
 qt_add_resources(hikmetgah "desktop_assets" PREFIX "/assets" BASE "${CMAKE_CURRENT_SOURCE_DIR}/.." FILES ../QuietSignals.jpg)
 add_test(NAME desktop_window COMMAND hikmetgah --smoke)
 set_tests_properties(desktop_window PROPERTIES
@@ -62,10 +62,10 @@ set_tests_properties(mac_workspace_controls PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software" TIMEOUT 10)
 
 find_package(Qt6 6.8 REQUIRED COMPONENTS Test)
-qt_add_executable(hikmetgah-input-test app/test_input.cpp app/desktop.cpp app/desktop.h app/catalog.cpp app/catalog.h app/imageengine.cpp app/imageengine.h app/chatimage.cpp app/chatimage.h app/picturebundle.cpp app/picturebundle.h app/audioengine.cpp app/audioengine.h app/videoengine.cpp app/videoengine.h app/wanengine.cpp app/wanengine.h app/presentation.h)
+qt_add_executable(hikmetgah-input-test app/test_input.cpp app/updater.cpp app/updater.h app/desktop.cpp app/desktop.h app/catalog.cpp app/catalog.h app/imageengine.cpp app/imageengine.h app/chatimage.cpp app/chatimage.h app/picturebundle.cpp app/picturebundle.h app/audioengine.cpp app/audioengine.h app/videoengine.cpp app/videoengine.h app/wanengine.cpp app/wanengine.h app/presentation.h)
 target_compile_features(hikmetgah-input-test PRIVATE cxx_std_17)
 target_link_libraries(hikmetgah-input-test PRIVATE Qt6::Quick Qt6::Network Qt6::Concurrent Qt6::Test Qt6::Multimedia)
-qt_add_resources(hikmetgah-input-test "test_input_ui" PREFIX "/" FILES app/Main.qml app/AudioPane.qml app/VideoPane.qml app/preview_webkit.py packaging/setup-comfyui.sh)
+qt_add_resources(hikmetgah-input-test "test_input_ui" PREFIX "/" FILES app/Main.qml app/AudioPane.qml app/VideoPane.qml app/preview_webkit.py packaging/setup-comfyui.sh packaging/extract-update.py)
 qt_add_resources(hikmetgah-input-test "test_input_assets" PREFIX "/assets" BASE "${CMAKE_CURRENT_SOURCE_DIR}/.." FILES ../QuietSignals.jpg)
 add_test(NAME composer_right_click_pastes COMMAND hikmetgah-input-test --right-click)
 add_test(NAME composer_enter_sends COMMAND hikmetgah-input-test)
@@ -117,3 +117,12 @@ set_tests_properties(local_runtime_detection_ui PROPERTIES ENVIRONMENT "QT_QPA_P
 
 add_test(NAME verified_llama_engine_swap COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/packaging/test-llama-installer.sh)
 set_tests_properties(verified_llama_engine_swap PROPERTIES TIMEOUT 20)
+
+qt_add_executable(hikmetgah-updater-test app/test_updater.cpp app/updater.cpp app/updater.h)
+target_compile_features(hikmetgah-updater-test PRIVATE cxx_std_17)
+target_link_libraries(hikmetgah-updater-test PRIVATE Qt6::Network)
+add_test(NAME verified_update_release_selection COMMAND hikmetgah-updater-test)
+find_package(Python3 QUIET COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME safe_update_archive_extraction COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/packaging/test-extract-update.py)
+endif()

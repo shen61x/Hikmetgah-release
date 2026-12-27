@@ -1,4 +1,5 @@
 #include "chatimage.h"
+#include "updater.h"
 #include "desktop.h"
 #include "catalog.h"
 #include "imageengine.h"
@@ -92,7 +93,9 @@ int main(int argc, char **argv) {
     PictureBundle flux("flux"), flux9("flux9"), z("zimage"), sdxl("sd");
     PictureSearch pictureSearch;
     studio.setPort(server.serverPort());
+    NativeUpdater updater;
     QQmlApplicationEngine ui;
+    ui.rootContext()->setContextProperty("nativeUpdater", &updater);
     ui.rootContext()->setContextProperty("studio", &studio);
     ui.rootContext()->setContextProperty("chatImages",&chatImages);
     ui.rootContext()->setContextProperty("audioEngine", &audio);

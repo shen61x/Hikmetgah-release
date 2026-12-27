@@ -477,6 +477,7 @@ struct ChatWindow: View {
     private var showVideo: Bool { video.selected }
     private var showMedia: Bool { showImages || showAudio || showVideo || comfy.selected }
     @ObservedObject var model: ChatModel
+    @ObservedObject var updater: AppUpdater
     @AppStorage(HikLanguage.key) private var interfaceLanguage: HikLanguage = .system
     @AppStorage("hikmetgah.sidebarVisible") private var sidebarVisible = true
     private final class ResponsiveLayout: ObservableObject {
@@ -529,6 +530,11 @@ struct ChatWindow: View {
         }
         .background { GlassWindowAppearance(opaque:true).allowsHitTesting(false) }
         .toolbar {
+            ToolbarItem(placement:.primaryAction) {
+                Button { updater.open=true } label: { Image(systemName:updater.candidate == nil ? "arrow.triangle.2.circlepath" : "arrow.down.circle.fill") }
+                    .help(T("App-Updates"))
+                    .accessibilityLabel(T("App-Updates"))
+            }
             ToolbarItem(placement:.navigation) {
                 Button { withAnimation(areaMotion) { toggleRail() } } label: { Image(systemName:"sidebar.left") }
                     .help(railVisible ? T("Seitenleiste ausblenden") : T("Seitenleiste einblenden"))
@@ -536,6 +542,8 @@ struct ChatWindow: View {
                     .keyboardShortcut("s",modifiers:[.command,.control])
             }
         }
+        .task { await updater.startup() }
+        .sheet(isPresented:$updater.open) { AppUpdatePane(updater:updater) }
         .toolbarBackground(HikTheme.ink,for:.windowToolbar)
         .toolbarBackground(.visible,for:.windowToolbar)
         .id(interfaceLanguage)
@@ -1112,12 +1120,14 @@ private extension LabelStyle where Self == CompactLabelStyle {
 }
 @main struct QwenLokalApp: App {
     @StateObject private var model = ChatModel()
+    @StateObject private var updater = AppUpdater()
     @NSApplicationDelegateAdaptor(QwenAppDelegate.self) private var lifecycle
     var body: some Scene {
         Window("Hikmetgâh", id: "qwen-local") {
-            ChatWindow(model: model)
+            ChatWindow(model: model, updater: updater)
         }
         .windowStyle(.titleBar)
         .defaultSize(width: 1000, height: 700)
+        Settings { AppUpdatePane(updater:updater) }
     }
 }

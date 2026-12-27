@@ -52,3 +52,7 @@ Download and extract the [existing Mac 1.3.9 ZIP](https://github.com/shen61x/Hik
 [macOS source](https://github.com/shen61x/Hikmetgah-release/tree/e5c36ba9cc78ddc1625790361fa19d71d48f8815/macos) · [Linux source](https://github.com/shen61x/Hikmetgah-release/tree/e5c36ba9cc78ddc1625790361fa19d71d48f8815/linux) · [MIT License](LICENSE) · [Third-party notices](https://github.com/shen61x/Hikmetgah-release/blob/e5c36ba9cc78ddc1625790361fa19d71d48f8815/THIRD_PARTY.md) · [Linux dependency details](https://github.com/shen61x/Hikmetgah-release/blob/e5c36ba9cc78ddc1625790361fa19d71d48f8815/THIRD-PARTY-NOTICES.md)
 
 Hikmetgâh's own code is MIT. External models and separately distributed components have their own licensing terms. The source preview does not redistribute Qt, FFmpeg or an AppImage runtime. The Mac binary includes the pinned text/audio runtimes and notices; other engines and weights are obtained directly upstream through explicit setup scripts. No full parity or commercial-grade support is claimed.
+
+## Updates
+
+Starting with 1.3.12, the app offers an optional automatic GitHub release check at startup (enabled by default). Installation requires confirmation. Linux native updates require the existing build dependencies and Python 3; verified source is built locally before replacing the app. macOS updater source is included; its on-device build and installation tests remain pending. Models, chats and settings are retained.

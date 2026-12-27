@@ -10,6 +10,10 @@ ApplicationWindow {
     width: 1000; height: 700
     minimumWidth: 420; minimumHeight: 420
     title: "Hikmetgâh"
+    onClosing: function(close) {
+        if (["download", "verify", "installing"].indexOf(nativeUpdater.state) >= 0)
+            close.accepted = false
+    }
     color: "#0c121d"
     property color ink: "#0c121d"
     property color glass: "#e01b2639"
@@ -1986,6 +1990,75 @@ ApplicationWindow {
         standardButtons: Dialog.Yes | Dialog.No
         onAccepted: studio.deleteChat(chatId)
     }
+    Connections {
+        target: nativeUpdater
+        function onChanged() {
+            if (nativeUpdater.state === "available" && !updateDialog.visible)
+                updateDialog.open()
+        }
+    }
+    Dialog {
+        id: updateDialog
+        objectName: "updateDialog"
+        anchors.centerIn: parent
+        modal: true
+        width: Math.min(420, win.width - 32)
+        title: win.loc("Hikmetgâh-Updates", "Hikmetgâh updates", "Hikmetgâh güncellemeleri")
+        closePolicy: Popup.NoAutoClose
+        ColumnLayout {
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                color: win.fg
+                text: {
+                    switch (nativeUpdater.state) {
+                    case "checking": return win.loc("Suche nach Updates …", "Checking for updates …", "Güncellemeler aranıyor …")
+                    case "current": return win.loc("Du hast die neueste verfügbare Linux-Version.", "You have the latest available Linux version.", "En güncel Linux sürümüne sahipsin.")
+                    case "available": return win.loc("Neue Version verfügbar: ", "New version available: ", "Yeni sürüm mevcut: ") + nativeUpdater.version
+                    case "download": return win.loc("Lade das geprüfte GitHub-Paket herunter …", "Downloading the GitHub release …", "GitHub paketi indiriliyor …")
+                    case "verify": return win.loc("Prüfe das Update …", "Verifying update …", "Güncelleme doğrulanıyor …")
+                    case "installing": return win.loc("Baue und prüfe das Update. Bitte warte.", "Building and testing the update. Please wait.", "Güncelleme derleniyor ve test ediliyor. Lütfen bekle.")
+                    case "installed": return win.loc("Update installiert. Starte die App neu.", "Update installed. Restart the app.", "Güncelleme yüklendi. Uygulamayı yeniden başlat.")
+                    case "pythonMissing": return win.loc("Zum sicheren Entpacken wird Python 3 benötigt.", "Python 3 is required for safe extraction.", "Güvenli açma için Python 3 gerekli.")
+                    case "checksumError":
+                    case "archiveError": return win.loc("Prüfung fehlgeschlagen. Nichts wurde installiert.", "Verification failed. Nothing was installed.", "Doğrulama başarısız. Hiçbir şey yüklenmedi.")
+                    case "installError": return win.loc("Installation fehlgeschlagen. Die bisherige App bleibt erhalten.", "Installation failed. The existing app is retained.", "Kurulum başarısız. Mevcut uygulama korundu.")
+                    case "networkError": return win.loc("Keine Verbindung zu GitHub oder ungültige Release-Daten.", "Unable to contact GitHub or invalid release data.", "GitHub bağlantısı kurulamadı veya sürüm verileri geçersiz.")
+                    default: return win.loc("Nach Updates suchen", "Check for updates", "Güncellemeleri denetle")
+                    }
+                }
+            }
+            Label {
+                Layout.fillWidth: true; wrapMode: Text.Wrap; color: win.subdued
+                visible: nativeUpdater.state === "available"
+                text: nativeUpdater.nativeInstalled
+                      ? win.loc("Modelle, Chats und Einstellungen bleiben erhalten.", "Models, chats and settings are retained.", "Modeller, sohbetler ve ayarlar korunur.")
+                      : win.loc("Nur native Installationen können direkt aktualisiert werden.", "Only native installations can be updated directly.", "Yalnızca yerel kurulumlar doğrudan güncellenebilir.")
+            }
+            ProgressBar {
+                Layout.fillWidth: true; indeterminate: true
+                visible: ["checking", "download", "verify", "installing"].indexOf(nativeUpdater.state) >= 0
+            }
+            RowLayout {
+                Button {
+                    text: win.loc("Installieren", "Install", "Yükle")
+                    visible: nativeUpdater.state === "available" && nativeUpdater.nativeInstalled
+                    onClicked: nativeUpdater.install()
+                }
+                Button {
+                    text: win.loc("Jetzt neu starten", "Restart now", "Şimdi yeniden başlat")
+                    visible: nativeUpdater.state === "installed"
+                    enabled: !studio.busy && !images.running && !audioEngine.busy
+                    onClicked: nativeUpdater.restart()
+                }
+                Button {
+                    text: win.loc("Schließen", "Close", "Kapat")
+                    enabled: ["download", "verify", "installing"].indexOf(nativeUpdater.state) < 0
+                    onClicked: updateDialog.close()
+                }
+            }
+        }
+    }
     Dialog {
         id: settings
         anchors.centerIn: parent
@@ -2008,6 +2081,17 @@ ApplicationWindow {
                     enabled:!studio.busy
                     onActivated:studio.maxOutput=limits[currentIndex]
                 }
+            }
+            CheckBox {
+                objectName: "automaticUpdateCheck"
+                text: win.loc("Beim Start nach Updates suchen", "Check for updates at startup", "Başlangıçta güncellemeleri denetle")
+                checked: nativeUpdater.automatic
+                onClicked: nativeUpdater.automatic = checked
+            }
+            Button {
+                objectName: "manualUpdateCheck"
+                text: win.loc("Nach Updates suchen", "Check for updates", "Güncellemeleri denetle")
+                onClicked: { settings.close(); updateDialog.open(); nativeUpdater.check() }
             }
             CheckBox { text: win.loc("Bewegung reduzieren", "Reduce motion", "Hareketi azalt"); checked: win.reducedMotion; onToggled: win.reducedMotion = checked }
         }
