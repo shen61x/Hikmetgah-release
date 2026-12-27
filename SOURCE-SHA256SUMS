@@ -10,7 +10,7 @@ efa49e5c960191311d47b310d116245b31559d1b29c9e1603a20f5115c5ba67e  ./README-NATIV
 76d1b7cee5ec28716eeceb8f7e140df6e7ee58b9e532aca0331edccbf0b60477  ./TESTSTATUS-model-advisor.md
 309362dee5b29b0f5ce646220ca2264e7bb44dd8babdfcc076bd303cfca5de26  ./THIRD-PARTY-NOTICES.md
 0eee0c7e257126b4a8823749629caef5eaf6b5180c6df3a6adfe7f3b04ccad0e  ./THIRD_PARTY.md
-39d4c73f795addf4d09144658b3b3ffc9e12d67a0bbfa2662d886e2c576d7291  ./docs/MODEL-ADVISOR.md
+3a4b7b2b27dea2d958a7585d343ec7ea9e4fa3dc6685b923598273ab7eabe6c3  ./docs/MODEL-ADVISOR.md
 7060d8436d3380b68f28daf5ed19eab97aa49ad93cbde7277c7677b628cd4c28  ./docs/model-advisor/app-details.jpg
 bcabe4b9996015abeb83a96468eb6be27078ad18cdd476b37db69141c44d5b81  ./docs/model-advisor/app-empfohlen.jpg
 a8846dd7467508ee830ac2fa0fec550e0b75dd442eb8c5d0a5565dabd5955b27  ./docs/model-advisor/app-kontext-32k.jpg
@@ -50,7 +50,7 @@ a4b5d1e1a07efe4056207d019c10d5376df9628d0e2d41248ff13a89bf647240  ./linux/app/mo
 6219de0c7204caae57ef8933ab08035f72531c7f17a757c0bc6e2e6c8b593af7  ./linux/app/presentation.h
 b4f5c246a1d22b9800be0b0cec02f4ded552811da60cfe6a7bcbabee4f461c9d  ./linux/app/preview_webkit.py
 37afcc6d931263e29c3536da757102341bf95409a10e865c20652beb83b699e5  ./linux/app/runtimepath.h
-489b941a35d42fb2767c73b7eb05492ba342ad9db54f44615d9629972622dfbb  ./linux/app/test_catalog.cpp
+7f7aa0b8c715688e0f73b172e94154174e7a3cc2f64432699d5879a621d0a329  ./linux/app/test_catalog.cpp
 2359caa7bbb737f6155b5f5aed36b3b88aa2cdbd265ccdddda7492a774e6d9de  ./linux/app/test_chatimage.cpp
 dce2dac8734055c00781f1ad8d9d1e269526aba004bb6b24a8d250e07294a8d2  ./linux/app/test_desktop.cpp
 48b402207fc41e847e01db3c8c8a8925b50ed4b6cc4bb49f598e797458f003ee  ./linux/app/test_image.cpp
@@ -76,7 +76,8 @@ e8ed36dd681d756605a76e5e9029bfedb3238e358cb9c3443cb4e9196ecbbd54  ./linux/packag
 3e67976bc94c94c5981be377a3d4a85cab267c041d544efe73339f17f9912718  ./linux/packaging/setup-comfyui.sh
 fa5f47377b28d499af696471ba05f529c34085e89ef5714a1c51e94fdc69572e  ./linux/packaging/test-llama-installer.sh
 ea4cd463b185188083607cfd926a91f53c7720536c74b02f37a7cc5296ec9744  ./linux/smoke.cpp
-8c675538b29aca4ad6feec63af12df929f4109883d0ee87856f2ca6661adcffe  ./shared/modeladvisor.h
-84517d03880a6bf2fd173396851cdac05dec9d81bdd72700259dc1454d3885d9  ./shared/test_modeladvisor.c
+85ef5fd8a2c7358bc24fd0d68234166ded7e1e98b86bbf6012478f41ddd8e3e3  ./shared/modeladvisor.h
+4e2950255f7d0d3eb85e87df7d7edb6a604946e9604de0f31d30da0eda871cb5  ./shared/test_modeladvisor.c
 f6685bb2305c33c4d21908a40619894e7ab5f373e71461017773085947574a96  PROGRESS.md
 5892dbc224941aff9bfcddff7eaf9abb8ccfb647edac65d143ec57922f59e65d  TESTSTATUS-1.3.11-thinkpad.md
+5855b5102eb6af4ad2cb06a42f9cc61943071855fca6bb990b9fc10ace47cee3  ./docs/benchmarks/thinkpad-t14g7-pantherlake.md

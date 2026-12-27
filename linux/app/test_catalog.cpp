@@ -113,6 +113,19 @@ int main(int argc, char **argv) {
         const char *cpu = "12th Gen Intel(R) Core(TM) i7-12700H";
         auto gpu = Advisor::detectGpu(cpu, root.path());
         CHECK(gpu.present && gpu.integrated);
+        // The Panther Lake 325 reports only "Intel Graphics" and the CPU has
+        // no H/X suffix. The exact SKU must resolve to the four-Xe-core class.
+        CHECK(put("sys/class/drm/card0/device/device", "0xb090\n"));
+        const QString pantherCpu = "Intel(R) Core(TM) Ultra 5 325";
+        const auto pantherGpu = Advisor::detectGpu(pantherCpu, root.path());
+        CHECK(pantherGpu.present && pantherGpu.integrated);
+        const auto panther = Advisor::device(pantherCpu, pantherGpu, 15.15, HIK_ENGINE_GPU);
+        CHECK(panther.gpu == hik_hw_find("igpu-ptl4") && panther.cpu == hik_hw_find("cpu-u325"));
+        const auto verifiedAdvice = Advisor::advise({{"file", false}, {"repo", "Qwen/Qwen3-8B-GGUF"}, {"hubParameters", 8.19e9}}, panther, 4096);
+        CHECK(verifiedAdvice["high"].toDouble() > 0 && verifiedAdvice["basis"].toInt() == HIK_BASIS_SIMILAR_HARDWARE);
+        const auto comparison = verifiedAdvice["tested"].toList();
+        CHECK(!comparison.isEmpty() && comparison.first().toMap()["device"].toString().contains("Core Ultra 5 325"));
+        CHECK(put("sys/class/drm/card0/device/device", "0x46a6\n"));
         CHECK(put("sys/class/drm/card1/device/vendor", "0x10de\n") && put("sys/class/drm/card1/device/device", "0x28e0\n"));
         CHECK(put("proc/driver/nvidia/gpus/0000:01:00.0/information", "Model: \t\t NVIDIA GeForce RTX 4060 Laptop GPU\nIRQ: 1\n"));
         gpu = Advisor::detectGpu(cpu, root.path());

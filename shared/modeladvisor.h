@@ -95,6 +95,7 @@ typedef struct {
 #define HIK_MT(hw, dev, tps, build) {hw, dev, "", HIK_L2, "Metal", HIK_MODE_GPU, tps, build, HIK_READ, 1, HIK_GH "4167"}
 #define HIK_OSSG(hw, dev, mem, backend, tps, build) {hw, dev, mem, HIK_OSS, backend, HIK_MODE_GPU, tps, build, HIK_READ, 1, HIK_GH "15396"}
 #define HIK_LEGACY "https://www.mgroeber.de/benchmarking-llamacpp-on-legacy-hardware-2.html"
+#define HIK_PTL_LOCAL "https://github.com/shen61x/Hikmetgah-release/blob/main/docs/benchmarks/thinkpad-t14g7-pantherlake.md"
 
 static const hik_bench hik_benches[] = {
     /* Apple Silicon, Metal */
@@ -205,6 +206,7 @@ static const hik_bench hik_benches[] = {
     HIK_VI("igpu-u1", "Intel Core Ultra 100 series (iGPU)", 8.21, "1d72c84"),
     HIK_VI("igpu-u2", "Intel Core Ultra 200 series (iGPU)", 24.37, "4a89937"),
     HIK_VI("igpu-u3", "Intel Core Ultra 300 series (iGPU)", 24.45, "481c65f"),
+    {"igpu-ptl4", "ThinkPad T14 Gen 7, Core Ultra 5 325 (Intel Graphics, 4 Xe cores)", "15.15 GiB OS-visible (16 GB installed; RAM speed unverified)", HIK_L2, "Vulkan", HIK_MODE_IGPU, 17.383066, "f8de65784", "2026-12-28", 0, HIK_PTL_LOCAL},
     HIK_VI("igpu-n", "Intel N150 (iGPU)", 2.93, "4f63cd7"),
     HIK_VI("igpu-r3000", "AMD Ryzen 3000 series (iGPU)", 8.49, "1fe0029"),
     HIK_VI("igpu-r4000", "AMD Ryzen 4000 series (iGPU)", 9.63, "4b385bf"),
@@ -216,6 +218,7 @@ static const hik_bench hik_benches[] = {
     HIK_VI("igpu-ai300", "AMD Ryzen AI 300 series (iGPU)", 22.41, ""),
     HIK_VI("igpu-aimax", "AMD Ryzen AI Max+ 300 series (iGPU)", 51.81, "fb4b273"),
     /* CPU only */
+    {"cpu-u325", "ThinkPad T14 Gen 7, Core Ultra 5 325 (8 threads, ngl 0)", "15.15 GiB OS-visible (16 GB installed; RAM speed unverified)", HIK_L2, "CPU (ngl 0)", HIK_MODE_CPU, 7.932794, "f8de65784", "2026-12-28", 0, HIK_PTL_LOCAL},
     {"cpu-i2", "Core i7-2640M (Dell Latitude E6420)", "8 GB", HIK_L2, "CPU", HIK_MODE_CPU, 1.90, "80f19b4", "2026-11-22", 1, HIK_LEGACY},
     {"cpu-i3", "Core i5-3470T (ZOTAC ZBOX ID89)", "8 GB", HIK_L2, "CPU", HIK_MODE_CPU, 2.46, "e3af556", "2026-11-22", 1, HIK_LEGACY},
     {"cpu-i8", "Core i7-8550U (Lenovo Yoga 730)", "16 GB", HIK_L2, "CPU", HIK_MODE_CPU, 6.37, "e3af556", "2026-11-22", 1, HIK_LEGACY},
@@ -306,6 +309,7 @@ static const hik_hardware hik_hw[] = {
     {"igpu-u1", "", "Intel Arc (Core Ultra 100)", HIK_KIND_IGPU, 0, 0, 0, ""},
     {"igpu-u2", "", "Intel Arc (Core Ultra 200)", HIK_KIND_IGPU, 0, 0, 0, ""},
     {"igpu-u3", "", "Intel Arc (Core Ultra 300)", HIK_KIND_IGPU, 0, 0, 0, ""},
+    {"igpu-ptl4", "", "Intel Graphics Panther Lake (4 Xe cores, Ultra 5 325/335)", HIK_KIND_IGPU, 0, 0, 0, ""},
     {"igpu-n", "", "Intel UHD (N series)", HIK_KIND_IGPU, 0, 0, 0, ""},
     {"igpu-r3000", "", "Radeon (Ryzen 3000)", HIK_KIND_IGPU, 0, 0, 0, ""},
     {"igpu-r4000", "", "Radeon (Ryzen 4000)", HIK_KIND_IGPU, 0, 0, 0, ""},
@@ -319,6 +323,7 @@ static const hik_hardware hik_hw[] = {
     {"cpu-i3", "", "Intel Core 3rd gen", HIK_KIND_CPU, 0, 0, 0, ""},
     {"cpu-i8", "", "Intel Core 8th gen", HIK_KIND_CPU, 0, 0, 0, ""},
     {"cpu-i11", "", "Intel Core 11th gen", HIK_KIND_CPU, 0, 0, 0, ""},
+    {"cpu-u325", "", "Intel Core Ultra 5 325/335 (4 P + 4 LP-E cores)", HIK_KIND_CPU, 0, 0, 0, ""},
     {"cpu-ryzenai", "", "Ryzen AI 300", HIK_KIND_CPU, 0, 0, 0, ""},
     /* No own CPU benchmark: borrowed from the nearest older or slower measured class. */
     {"cpu-i4", "", "Intel Core 4th-7th gen", HIK_KIND_CPU, 0, 0, 0, "cpu-i3"},
@@ -500,6 +505,13 @@ static inline void hik_match_cpu(const char *cpu, int *cpuIndex, int *igpuIndex)
             if (p[1] == '1' && mobile) g = "igpu-u1";
             if (p[1] == '2' && (p[4] == 'v' || (p[4] == 'h' && p[5] == ' '))) g = "igpu-u2";
             if (p[1] == '3' && (p[4] == 'h' || p[4] == 'x')) g = "igpu-u3";
+            /* Intel ARK: 325 and 335 have the same four-Xe-core Intel Graphics
+             * (device 0xB090) and 4 P + 4 LP-E CPU topology. The suffixless
+             * 322 has only two Xe cores; do not identify it as the faster part.
+             * Source: Intel SKU 245720, 245727 and 245716 specifications. */
+            if (p[4] == ' ' && (!strncmp(p + 1, "325", 3) || !strncmp(p + 1, "335", 3))) {
+                c = "cpu-u325"; g = "igpu-ptl4";
+            }
             break;
         }
     } else {
@@ -793,7 +805,8 @@ static inline hik_advice hik_advise(const hik_device *d, const char *repo, const
             (!b->date_is_retrieval ? 3 : 0) + (b->mode == a.mode ? 5 : 0);
         const int cores = hik_bench_cores(b);
         const int sameCores = h->kind != HIK_KIND_APPLE || (d->cores > 0 && cores == d->cores);
-        const int sameMemory = hik_same_memory(h->kind == HIK_KIND_APPLE ? d->ram : d->vram, hik_bench_memory(b));
+        /* Integrated graphics and CPU inference use system RAM, not dedicated VRAM. */
+        const int sameMemory = hik_same_memory(h->kind == HIK_KIND_DGPU ? d->vram : d->ram, hik_bench_memory(b));
         if (sameHw && sameCores) s += 4 + (sameMemory ? 4 : 0);
         if (sameHw && sameCores && sameMemory) memoryMatches = 1;
         const int backendFits = d->platform == HIK_APPLE ? !strcmp(b->backend, "Metal") : !strcmp(b->backend, "Vulkan");

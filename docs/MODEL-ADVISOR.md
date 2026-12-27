@@ -17,6 +17,12 @@ Die Modellübersicht zeigt je Download, ob das Modell auf diesem Gerät voraussi
 
 Suchtreffer zeigen eine Kurzform. Dort ist noch keine Datei gewählt, gerechnet wird mit Q4_K_M.
 
+## Linux: Intel Core Ultra 5 325/335 und ältere ThinkPads
+
+Der Modellberater erkennt die suffixlosen Panther-Lake-Modelle 325 und 335 mit vier Xe-Kernen getrennt von stärkeren Ultra-300-Grafikvarianten. Der 322 hat lediglich zwei Xe-Kerne und übernimmt diese Messung nicht. [Eigenmessung am ThinkPad T14 Gen 7](benchmarks/thinkpad-t14g7-pantherlake.md), 16 GB: Llama 2 7B Q4_0 mit Vulkan und CPU im identischen Benchmark. Aus diesen echten Referenzwerten werden konservative Spannen für andere Modelle abgeleitet; unterschiedliche RAM-Geschwindigkeit, Leistungsprofil und Kontext bleiben Unsicherheiten.
+
+Ein ThinkPad T490 mit i5-8365U, UHD 620 und 16 GB wird als Core-8-Generation mit getrennten CPU-/iGPU-Referenzen erkannt und ist im Regressionstest enthalten; die Ergebnisse sind Hochrechnungen, keine neue Messung auf einem T490.
+
 ## Beispiele
 
 Bildschirmfotos aus dem signierten Mac-Build auf einem M4 mit 16 GB, mit leeren Testdaten:

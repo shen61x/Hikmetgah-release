@@ -46,6 +46,35 @@ int main(int argc, char **argv) {
         {"Old laptop i7-8550U, 16 GB, iGPU", &old}, {"RTX 4060 8 GB + 16 GB RAM", &rtx}, {"RTX 4090 24 GB + 64 GB RAM", &big}, {"Unknown hardware", &strange}};
     const int devices = (int)(sizeof all / sizeof *all);
 
+    /* Regression: real Linux CPUID text has no H suffix. Do not mix the
+     * four-Xe-core 325/335 with the two-Xe-core 322 or the high-end H parts. */
+    {
+        int c, g;
+        hik_match_cpu("Intel(R) Core(TM) Ultra 5 325", &c, &g);
+        CHECK(c == hik_hw_find("cpu-u325") && g == hik_hw_find("igpu-ptl4"));
+        hik_match_cpu("Intel Core Ultra 5 335", &c, &g);
+        CHECK(c == hik_hw_find("cpu-u325") && g == hik_hw_find("igpu-ptl4"));
+        hik_match_cpu("Intel Core Ultra 5 322", &c, &g);
+        CHECK(c != hik_hw_find("cpu-u325") && g != hik_hw_find("igpu-ptl4"));
+        hik_match_cpu("Intel Core Ultra 7 365H", &c, &g);
+        CHECK(g == hik_hw_find("igpu-u3") && g != hik_hw_find("igpu-ptl4"));
+        const hik_device ptl = hik_device_resolve(HIK_LINUX, "Intel(R) Core(TM) Ultra 5 325", "", 1, 15.15, 0, 0, 0, HIK_ENGINE_GPU);
+        const hik_device ptlCpu = hik_device_resolve(HIK_LINUX, "Intel(R) Core(TM) Ultra 5 325", "", 1, 15.15, 0, 0, 0, HIK_ENGINE_CPU_ONLY);
+        hik_advice pa = dense8(&ptl, 4096), pc = dense8(&ptlCpu, 4096);
+        CHECK(pa.mode == HIK_MODE_IGPU && pa.tps_low > 0 && pa.basis == HIK_BASIS_SIMILAR_HARDWARE);
+        CHECK(pc.mode == HIK_MODE_CPU && pc.tps_low > 0 && pc.basis == HIK_BASIS_SIMILAR_HARDWARE);
+        CHECK(pa.comparison_count > 0 && !strcmp(hik_bench_at(pa.comparisons[0])->hw, "igpu-ptl4"));
+        CHECK(pc.comparison_count > 0 && !strcmp(hik_bench_at(pc.comparisons[0])->hw, "cpu-u325"));
+        CHECK(pa.tps_high > pc.tps_high && pa.tps_measured == 0 && pc.tps_measured == 0);
+        const hik_device t490 = hik_device_resolve(HIK_LINUX, "Intel(R) Core(TM) i5-8365U CPU @ 1.60GHz", "", 1, 15.5, 0, 0, 0, HIK_ENGINE_GPU);
+        const hik_device t490Cpu = hik_device_resolve(HIK_LINUX, "Intel(R) Core(TM) i5-8365U CPU @ 1.60GHz", "", 1, 15.5, 0, 0, 0, HIK_ENGINE_CPU_ONLY);
+        CHECK(t490.cpu == hik_hw_find("cpu-i8") && t490.gpu == hik_hw_find("igpu-i8"));
+        hik_advice ta = hik_advise(&t490, "Qwen/Qwen3-4B-GGUF", "Qwen3-4B-Q4_K_M.gguf", G(2.5), HIK_TOPO_DENSE, 4, 0, 4096);
+        CHECK(ta.mode == HIK_MODE_IGPU && ta.tps_low > 0 && ta.tps_high >= ta.tps_low && ta.basis == HIK_BASIS_SIMILAR_HARDWARE);
+        hik_advice tc = hik_advise(&t490Cpu, "Qwen/Qwen3-4B-GGUF", "Qwen3-4B-Q4_K_M.gguf", G(2.5), HIK_TOPO_DENSE, 4, 0, 4096);
+        CHECK(tc.mode == HIK_MODE_CPU && tc.tps_high > ta.tps_high && tc.basis == HIK_BASIS_SIMILAR_HARDWARE);
+    }
+
     if (argc > 1 && !strcmp(argv[1], "--table")) {
         puts("| Device | Model | Verdict | Output | Runs on | Memory / usable | Basis |\n|---|---|---|---|---|---|---|");
         for (int i = 0; i < devices; ++i) {
@@ -62,7 +91,7 @@ int main(int argc, char **argv) {
     for (int i = 0; i < hik_bench_count(); ++i) {
         const hik_bench *b = hik_bench_at(i);
         CHECK(hik_hw_find(b->hw) >= 0);
-        CHECK(!strncmp(b->url, "https://github.com/ggml-org/llama.cpp/discussions/", 50) || !strncmp(b->url, "https://www.mgroeber.de/", 24));
+        CHECK(!strncmp(b->url, "https://github.com/ggml-org/llama.cpp/discussions/", 50) || !strncmp(b->url, "https://www.mgroeber.de/", 24) || !strcmp(b->url, HIK_PTL_LOCAL));
         CHECK(b->tps > 0.1 && b->tps < 1000 && b->gib > 0 && b->active <= b->params);
         CHECK(strlen(b->date) == 10 && b->date[4] == '-' && *b->device && *b->backend && *b->quant);
     }
