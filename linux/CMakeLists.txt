@@ -99,3 +99,13 @@ set_tests_properties(inline_chat_image_local_fixture PROPERTIES ENVIRONMENT "QT_
 
 add_test(NAME chat_image_model_storage_ui COMMAND hikmetgah-input-test --model-storage-ui)
 set_tests_properties(chat_image_model_storage_ui PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software" TIMEOUT 20)
+
+add_test(NAME responsive_tiling_sidebar COMMAND hikmetgah-input-test --tiling-ui)
+set_tests_properties(responsive_tiling_sidebar PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software" TIMEOUT 20)
+
+set_source_files_properties(../install-engines.sh PROPERTIES QT_RESOURCE_ALIAS install-engines.sh)
+qt_add_resources(hikmetgah "llama_install" PREFIX "/" FILES ../install-engines.sh packaging/build-llama-runtime.sh)
+qt_add_resources(hikmetgah-input-test "llama_install_test" PREFIX "/" FILES ../install-engines.sh packaging/build-llama-runtime.sh)
+
+add_test(NAME local_runtime_detection_ui COMMAND hikmetgah-input-test --runtime-ui)
+set_tests_properties(local_runtime_detection_ui PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software" TIMEOUT 20)
