@@ -7,13 +7,17 @@ Native local AI for Apple Silicon macOS and Linux x86-64. [Deutsch](README.de.md
 Chat, coding, audio transcription and chat-integrated image generation/editing. Inference runs locally. Internet is needed for model discovery and the initial optional runtime and model downloads.
 
 
-**Current tested source:** [1.3.11 preview](https://github.com/shen61x/Hikmetgah-release/tree/e5c36ba9cc78ddc1625790361fa19d71d48f8815) includes Vulkan, Metal startup improvements and the live CPU/GPU badge. Download the pinned ZIP below; no new binary release was created.
+**Know before you download (source state):** The model overview estimates speed, memory use and CPU/GPU placement for every variant and lists real comparison measurements with sources. [Method, limits and sources (German)](docs/MODEL-ADVISOR.md) · [Test status (German)](TESTSTATUS-model-advisor.md)
+
+**Historical snapshot (older, previously verified):** [1.3.11 preview at `e5c36ba`](https://github.com/shen61x/Hikmetgah-release/tree/e5c36ba9cc78ddc1625790361fa19d71d48f8815) includes Vulkan, Metal startup improvements and the live CPU/GPU badge. The pinned ZIP under “Install” is this older state and does not contain the later merged changes; no new binary release was created.
+
+**Current merged source (latest):** [main ZIP](https://github.com/shen61x/Hikmetgah-release/archive/refs/heads/main.zip). Linux now displays exact full/partial GPU layer counts (6/6, 3/6, or CPU at 0/6) and reports GPU activity with unknown layer count if only activity is proven. The Mac shows CPU, GPU · Metal, GPU + CPU with layer counts for partial offload, or Unknown immediately next to the model name, including the built-in Qwen4. The follow-up passed 2/2 focused Linux tests and the Mac header was verified on the M4; the full Linux suite was not rerun for this follow-up. See [Linux follow-up](TESTSTATUS-1.3.11-thinkpad.md) and [Mac tests](TESTSTATUS-1.3.11-mac.md).
 
 ## Install
 
 ### Linux (native source installer)
 
-Download and extract the [Linux 1.3.11 preview source installation package](https://github.com/shen61x/Hikmetgah-release/archive/e5c36ba9cc78ddc1625790361fa19d71d48f8815.zip). With your distribution's Qt 6.8+ development dependencies installed, run once in the extracted folder:
+Download and extract either the [current merged source (main ZIP)](https://github.com/shen61x/Hikmetgah-release/archive/refs/heads/main.zip) or the older [historical snapshot `e5c36ba` (pinned ZIP)](https://github.com/shen61x/Hikmetgah-release/archive/e5c36ba9cc78ddc1625790361fa19d71d48f8815.zip). With your distribution's Qt 6.8+ development dependencies installed, run once in the extracted folder:
 
 ```bash
 bash install-linux.sh

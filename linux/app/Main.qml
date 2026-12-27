@@ -8,7 +8,7 @@ ApplicationWindow {
     id: win
     visible: true
     width: 1000; height: 700
-    minimumWidth: 720; minimumHeight: 470
+    minimumWidth: 420; minimumHeight: 420
     title: "Hikmetgâh"
     color: "#0c121d"
     property color ink: "#0c121d"
@@ -30,11 +30,20 @@ ApplicationWindow {
     property bool textArea: !audioArea && !videoArea && studio.area !== "images"
     property bool imageArea: !audioArea && !videoArea && studio.area === "images"
     property bool waitingForAudioStop: false
+    property string lastRuntimeStatus: ""
+    function startLocalModel() { if (studio.runtimePath.length === 0) runtimeDialog.open(); else studio.startServer() }
     function requestAudio() {
         if (studio.ownsServer) { waitingForAudioStop = true; studio.stopServer() }
         else audioEngine.transcribe()
     }
-    property bool sidebarVisible: true
+    readonly property bool compact: width < 870
+    property bool wideSidebarOpen: true
+    property bool compactSidebarOpen: false
+    readonly property bool sidebarVisible: compact ? compactSidebarOpen : wideSidebarOpen
+    readonly property bool narrowControls: mainColumn.width < 510
+    function toggleSidebar() { if (compact) compactSidebarOpen = !compactSidebarOpen; else wideSidebarOpen = !wideSidebarOpen }
+    function closeCompactSidebar() { if (compact) compactSidebarOpen = false }
+    onCompactChanged: compactSidebarOpen = false
     property bool reducedMotion: false
     property string imagePrompt: ""
     property bool waitingForTextStop: false
@@ -141,6 +150,9 @@ ApplicationWindow {
     Connections {
         target: studio
         function onChanged() {
+            if (studio.status === "runtimeMissing" && win.lastRuntimeStatus !== "runtimeMissing")
+                Qt.callLater(function(){ runtimeDialog.open() })
+            win.lastRuntimeStatus=studio.status
             if (win.waitingForAudioStop && !studio.ownsServer) {
                 win.waitingForAudioStop = false
                 Qt.callLater(audioEngine.transcribe)
@@ -158,6 +170,24 @@ ApplicationWindow {
 
     function loc(de, en, tr) {
         return studio.language === "en" ? en : studio.language === "tr" ? tr : de
+    }
+    function executionModeText(mode) {
+        if (mode === "cpu") return "CPU"
+        if (mode === "gpu-active") return loc("GPU aktiv · Layer unbekannt", "GPU active · layers unknown", "GPU etkin · katmanlar bilinmiyor")
+        const fields = mode.split(":")
+        if (fields.length === 2) {
+            if (fields[0] === "hybrid") {
+                const count = fields[1].split("/")
+                // All layers assigned, but e.g. MoE experts stay in system memory.
+                return "GPU + CPU · " + fields[1] + (count[0] === count[1] ? loc(" · Gewichte teils auf CPU", " · some weights on CPU", " · ağırlıkların bir kısmı CPU'da") : "")
+            }
+            if (fields[0].startsWith("gpu")) {
+                const names = {"gpu-vulkan":"Vulkan", "gpu-cuda":"CUDA", "gpu-rocm":"ROCm", "gpu-sycl":"SYCL", "gpu-opencl":"OpenCL", "gpu-cann":"CANN"}
+                return "GPU" + (names[fields[0]] ? " · " + names[fields[0]] : "") + " · " + fields[1]
+            }
+        }
+        if (mode === "external") return loc("Externer Server · CPU/GPU nicht geprüft", "External server · CPU/GPU not verified", "Harici sunucu · CPU/GPU doğrulanmadı")
+        return loc("CPU/GPU · noch nicht nachgewiesen", "CPU/GPU · not verified yet", "CPU/GPU · henüz doğrulanmadı")
     }
     function statusText(code = studio.status) {
         switch (code) {
@@ -337,14 +367,24 @@ ApplicationWindow {
         }
     }
 
-    RowLayout {
+    Item {
+        id: appShell
         anchors.fill: parent
-        anchors.margins: 12
-        spacing: 12
+        anchors.margins: win.compact ? 8 : 12
 
+        Rectangle {
+            objectName: "sidebarBackdrop"
+            anchors.fill: parent; z: 2
+            visible: win.compact && win.sidebarVisible
+            color: "#80101624"
+            MouseArea { anchors.fill: parent; onClicked: win.closeCompactSidebar() }
+        }
         Glass {
-            Layout.preferredWidth: 230
-            Layout.fillHeight: true
+            id: sidebarPanel
+            objectName: "sidebarPanel"
+            anchors.left: parent.left; anchors.top: parent.top; anchors.bottom: parent.bottom
+            width: Math.min(230, parent.width - 44)
+            z: 3
             visible: win.sidebarVisible
             color: "#e0141c2b"
             ColumnLayout {
@@ -356,7 +396,8 @@ ApplicationWindow {
                         Label { text: "Hikmetgâh"; font.pixelSize: 20; font.bold: true; color: win.fg }
                         Label { text: win.loc("LOKALER ARBEITSPLATZ", "LOCAL WORKSPACE", "YEREL ÇALIŞMA ALANI"); color: win.subdued; font.pixelSize: 9; font.letterSpacing: 0.9 }
                     }
-                    Chip { text: "◎"; quiet: true; onClicked: languages.popup(); Accessible.name: win.loc("Sprache", "Language", "Dil") }
+                    Chip { text: "◎"; quiet: true; leftPadding: 6; rightPadding: 6; onClicked: languages.popup(); Accessible.name: win.loc("Sprache", "Language", "Dil") }
+                    Chip { objectName: "sidebarCloseButton"; text: "‹"; quiet: true; leftPadding: 6; rightPadding: 6; onClicked: win.toggleSidebar(); Accessible.name: win.loc("Seitenleiste schließen", "Close sidebar", "Kenar çubuğunu kapat") }
                 }
                 Chip {
                     objectName: "newConversation"
@@ -365,7 +406,7 @@ ApplicationWindow {
                     text: win.loc("+ Neuer Chat", "+ New chat", "+ Yeni sohbet")
                     highlight: true
                     enabled: !studio.busy && !studio.importing && !chatImages.running && !win.waitingForChatImageStop
-                    onClicked: { studio.newChat(); composer.forceActiveFocus() }
+                    onClicked: { studio.newChat(); win.closeCompactSidebar(); composer.forceActiveFocus() }
                 }
                 ColumnLayout {
                     objectName: "workspaceNavigation"
@@ -375,10 +416,14 @@ ApplicationWindow {
                         Layout.fillWidth: true; color: win.subdued
                         text: win.loc("Arbeitsbereich", "Workspace", "Çalışma alanı")
                     }
-                    Chip { text: "Chat"; Layout.fillWidth: true; highlight: win.textArea && studio.area === "chat"; onClicked: { win.audioArea = false; win.videoArea = false; studio.area = "chat" } }
-                    Chip { text: "Coding"; Layout.fillWidth: true; highlight: win.textArea && studio.area === "coding"; onClicked: { win.audioArea = false; win.videoArea = false; studio.area = "coding" } }
+                    RowLayout {
+                        objectName: "workspaceTabs"
+                        Layout.fillWidth: true; spacing: 4
+                        Chip { objectName: "chatWorkspace"; text: "Chat"; leftPadding: 8; rightPadding: 8; implicitHeight: 30; Layout.fillWidth: true; Layout.minimumWidth: 0; highlight: win.textArea && studio.area === "chat"; onClicked: { win.audioArea = false; win.videoArea = false; studio.area = "chat"; win.closeCompactSidebar() } }
+                        Chip { objectName: "codingWorkspace"; text: "Coding"; leftPadding: 8; rightPadding: 8; implicitHeight: 30; Layout.fillWidth: true; Layout.minimumWidth: 0; highlight: win.textArea && studio.area === "coding"; onClicked: { win.audioArea = false; win.videoArea = false; studio.area = "coding"; win.closeCompactSidebar() } }
+                        Chip { objectName: "audioWorkspace"; text: win.loc("Audio","Audio","Ses"); leftPadding: 8; rightPadding: 8; implicitHeight: 30; Layout.fillWidth: true; Layout.minimumWidth: 0; highlight: win.audioArea; onClicked: { win.videoArea = false; win.audioArea = true; win.closeCompactSidebar() } }
+                    }
                     Chip { visible: false; text: win.loc("Bilder", "Images", "Görseller"); Layout.fillWidth: true; highlight: win.imageArea; onClicked: { win.audioArea = false; win.videoArea = false; studio.area = "images" } }
-                    Chip { objectName: "audioWorkspace"; text: win.loc("Audio","Audio","Ses"); Layout.fillWidth: true; highlight: win.audioArea; onClicked: { win.videoArea = false; win.audioArea = true } }
                     Chip { objectName:"videoWorkspace"; visible:false; text:"Video"; Layout.fillWidth:true;highlight:win.videoArea;onClicked:{win.audioArea=false;win.videoArea=true} }
                 }
                 Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: win.edge }
@@ -414,7 +459,7 @@ ApplicationWindow {
                             Layout.fillWidth: true; quiet: true
                             highlight: studio.activeId === historyRow.modelData.id
                             text: historyRow.modelData.title
-                            onClicked: studio.selectChat(historyRow.modelData.id)
+                            onClicked: { studio.selectChat(historyRow.modelData.id); win.closeCompactSidebar() }
                         }
                     }
                 }
@@ -427,16 +472,24 @@ ApplicationWindow {
             }
         }
         ColumnLayout {
-            Layout.fillWidth: true; Layout.fillHeight: true; spacing: 10
+            id: mainColumn
+            objectName: "mainColumn"
+            anchors.fill: parent
+            anchors.leftMargin: !win.compact && win.sidebarVisible ? sidebarPanel.width + 12 : 0
+            spacing: 10
             Glass {
-                Layout.fillWidth: true; Layout.preferredHeight: 60
+                objectName: "mainHeader"
+                Layout.fillWidth: true; Layout.minimumWidth: 0; Layout.preferredHeight: 60
                 RowLayout {
                     anchors.fill: parent; anchors.leftMargin: 12; anchors.rightMargin: 12
-                    spacing: 8
+                    spacing: win.narrowControls ? 4 : 8
                     Chip {
-                        text: "◫"; quiet: true
-                        Accessible.name: win.loc("Seitenleiste", "Sidebar", "Kenar çubuğu")
-                        onClicked: win.sidebarVisible = !win.sidebarVisible
+                        objectName: "sidebarToggleButton"
+                        text: "☰"; quiet: true; highlight: win.sidebarVisible
+                        leftPadding: 9; rightPadding: 9
+                        Accessible.name: win.sidebarVisible ? win.loc("Seitenleiste schließen", "Close sidebar", "Kenar çubuğunu kapat") : win.loc("Seitenleiste öffnen", "Open sidebar", "Kenar çubuğunu aç")
+                        ToolTip.visible: hovered; ToolTip.text: Accessible.name
+                        onClicked: win.toggleSidebar()
                     }
                     Label {
                         visible: win.imageArea
@@ -458,17 +511,18 @@ ApplicationWindow {
                     Chip {
                         id: textModelButton
                         objectName: "textModelMenuButton"
-                        Layout.maximumWidth: 215
+                        Layout.minimumWidth: 64; Layout.maximumWidth: 215; Layout.fillWidth: true
                         enabled: !studio.busy && !studio.modelTransition
                         text: (studio.modelName || win.loc("Modell auswählen", "Choose model", "Model seç")) + " ▾"
                         visible: win.textArea
                         onClicked: modelMenu.popup(textModelButton,0,textModelButton.height)
                     }
-                    Item { visible: win.textArea; Layout.fillWidth: true }
+                    Item { visible: win.textArea && !win.narrowControls; Layout.fillWidth: true; Layout.minimumWidth: 0 }
                     Chip {
                         objectName: "imageModelsButton"
                         visible: win.textArea && studio.area === "chat"
-                        text: win.loc("Bildmodelle","Image models","Görsel modelleri") + (chatImages.available ? " ✓" : " ▾")
+                        text: (win.narrowControls ? win.loc("Bilder","Images","Görseller") : win.loc("Bildmodelle","Image models","Görsel modelleri")) + (chatImages.available ? " ✓" : " ▾")
+                        Accessible.name: win.loc("Bildmodelle","Image models","Görsel modelleri")
                         onClicked: imageModelsDialog.open()
                     }
                     Label {
@@ -483,7 +537,8 @@ ApplicationWindow {
                         onClicked: hardwareDialog.open()
                     }
                     Label {
-                        visible: win.textArea
+                        visible: win.textArea && !win.narrowControls
+                        Layout.minimumWidth: 0; Layout.maximumWidth: 110; elide: Text.ElideRight
                         color: win.subdued
                         text: studio.modelTransition ? win.statusText() : studio.ownsServer ? win.loc("An","On","Açık") : studio.ready ? win.loc("Extern","External","Harici") : win.loc("Aus","Off","Kapalı")
                         font.pixelSize:12
@@ -493,7 +548,7 @@ ApplicationWindow {
                         objectName: "modelPowerButton"
                         visible: win.textArea
                         checked: studio.ownsServer && studio.status !== "stopping"
-                        enabled: !studio.modelTransition && (!studio.ready || studio.ownsServer)
+                        enabled: !studio.modelTransition && !studio.runtimeInstalling && (!studio.ready || studio.ownsServer)
                         Accessible.name: win.loc("Modell starten oder stoppen","Start or stop model","Modeli başlat veya durdur")
                         indicator: Rectangle {
                             implicitWidth: 42; implicitHeight: 23
@@ -505,11 +560,42 @@ ApplicationWindow {
                                 color:"#f2f4fb"
                             }
                         }
-                        onClicked: studio.ownsServer ? studio.stopServer() : studio.startServer()
+                        onClicked: studio.ownsServer ? studio.stopServer() : win.startLocalModel()
                     }
                 }
             }
 
+            Label {
+                objectName: "modelExecutionMode"
+                Layout.fillWidth: true; Layout.leftMargin: 12
+                visible: win.textArea && studio.ready
+                property string mode: studio.executionMode
+                text: win.executionModeText(mode)
+                color: mode.startsWith("gpu") && mode !== "gpu-active" ? win.mint : (mode === "cpu" || mode.startsWith("hybrid:")) ? "#ffb676" : win.subdued
+                font.pixelSize: 12; font.bold: true
+                Accessible.name: text
+            }
+            ColumnLayout {
+                objectName: "serverErrorPanel"
+                Layout.fillWidth: true
+                visible: win.textArea && studio.status === "serverError"
+                spacing: 4
+                Label {
+                    Layout.fillWidth:true; color:"#ffb676"; font.bold:true
+                    text:win.statusText("serverError"); wrapMode:Text.Wrap; textFormat:Text.PlainText
+                }
+                Label {
+                    objectName:"serverErrorTail"; Layout.fillWidth:true
+                    visible: text.length>0; maximumLineCount:8; elide:Text.ElideRight
+                    text:studio.serverErrorDetails; color:win.subdued; font.pixelSize:11
+                    wrapMode:Text.WrapAnywhere; textFormat:Text.PlainText
+                }
+                Chip {
+                    objectName:"openServerLogButton"; quiet:true
+                    text:win.loc("Log öffnen","Open log","Günlüğü aç")
+                    enabled:studio.serverLogAvailable; onClicked:studio.openServerLog()
+                }
+            }
             VideoPane {
                 objectName:"videoPane"
                 visible:win.videoArea
@@ -862,7 +948,8 @@ ApplicationWindow {
 
             Glass {
                 visible: win.textArea
-                Layout.fillWidth: true; Layout.preferredHeight: (studio.attachments.length > 0 ? 140 : 113) + (chatImages.references.length>0 ? 42:0) + 32
+                objectName: "composerPanel"
+                Layout.fillWidth: true; Layout.minimumWidth: 0; Layout.preferredHeight: (studio.attachments.length > 0 ? 140 : 113) + (chatImages.references.length>0 ? 42:0) + 32
                 color: "#e01b2639"
                 ColumnLayout {
                     anchors.fill: parent; anchors.margins: 9; spacing: 4
@@ -889,10 +976,10 @@ ApplicationWindow {
                     RowLayout {
                         Layout.fillWidth:true
                         Chip {quiet:true;text:win.loc("Bild-Workflow","Image workflow","Görsel iş akışı")+" ▾";enabled:!chatImages.running&&!studio.busy;onClicked:chatImageModes.popup()}
-                        Label {text:win.imageWorkflow;color:win.subdued;font.pixelSize:11}
+                        Label {visible:!win.narrowControls;text:win.imageWorkflow;color:win.subdued;font.pixelSize:11}
                         Chip {quiet:true;text:win.loc("Bild hinzufügen","Add image","Görsel ekle");enabled:!chatImages.running&&!studio.busy&&chatImages.references.length<2;onClicked:chatImageReference.open()}
                         Item {Layout.fillWidth:true}
-                        Label {text:win.imageStatus();color:win.subdued;Layout.maximumWidth:310;elide:Text.ElideRight;font.pixelSize:11}
+                        Label {text:win.imageStatus();color:win.subdued;Layout.minimumWidth:0;Layout.maximumWidth:310;Layout.fillWidth:true;elide:Text.ElideRight;font.pixelSize:11}
                     }
                     RowLayout {
                         visible:chatImages.references.length>0
@@ -940,8 +1027,8 @@ ApplicationWindow {
                     }
                     RowLayout {
                         Layout.fillWidth: true; spacing: 5
-                        Chip { quiet: true; text: win.loc("Anhängen", "Attach", "Dosya ekle"); enabled: !studio.busy && !studio.importing && !chatImages.running && !win.waitingForChatImageStop; onClicked: attachmentFile.open() }
-                        Chip { quiet: true; text: win.loc("Einstellungen", "Settings", "Ayarlar"); onClicked: settings.open() }
+                        Chip { quiet: true; text: win.narrowControls ? "+" : win.loc("Anhängen", "Attach", "Dosya ekle"); Accessible.name: win.loc("Anhängen", "Attach", "Dosya ekle"); ToolTip.visible: hovered; ToolTip.text: Accessible.name; enabled: !studio.busy && !studio.importing && !chatImages.running && !win.waitingForChatImageStop; onClicked: attachmentFile.open() }
+                        Chip { quiet: true; text: win.narrowControls ? "⚙" : win.loc("Einstellungen", "Settings", "Ayarlar"); Accessible.name: win.loc("Einstellungen", "Settings", "Ayarlar"); ToolTip.visible: hovered; ToolTip.text: Accessible.name; onClicked: settings.open() }
                         Chip {
                             quiet: true
                             text: studio.reasoning === "off" ? win.loc("Aus", "Off", "Kapalı") : studio.reasoning === "low" ?
@@ -951,12 +1038,13 @@ ApplicationWindow {
                         }
                         Item { Layout.fillWidth: true }
                         Label {
-                            Layout.maximumWidth: 260
+                            Layout.minimumWidth: 0; Layout.maximumWidth: 260; Layout.fillWidth: true
                             text: studio.importing ? win.loc("Dateien werden gelesen …", "Reading files …", "Dosyalar okunuyor …") :
                                 (studio.status.startsWith("attachment") || studio.status === "contextTooSmall" || studio.status === "countingTokens" || studio.status === "modelNotReady" || studio.status === "externalServerActive" || studio.modelTransition) ? win.statusText() : studio.metrics || win.statusText()
                             color: win.subdued; font.pixelSize: 11; elide: Text.ElideRight
                         }
                         Chip {
+                            objectName: "sendButton"
                             text: studio.busy || chatImages.running || win.waitingForChatImageStop ? win.loc("Stopp", "Stop", "Durdur") : "↑"
                             highlight: true
                             enabled: studio.busy || chatImages.running || win.waitingForChatImageStop || (!studio.importing && (chatImages.shouldGenerate(composer.text,win.imageWorkflow) || (studio.ready && (composer.text.trim().length > 0 || studio.attachments.length > 0))))
@@ -1279,6 +1367,116 @@ ApplicationWindow {
         }
         Accessible.name:win.loc("RAM-Schätzung: ","RAM estimate: ","RAM tahmini: ")+win.fitLabel(fit)
     }
+    function adviceNumber(value) { return Number(value).toLocaleString(Qt.locale(studio.language),"f",value < 3 ? 1 : 0) }
+    function adviceGib(value) { return Number(value).toLocaleString(Qt.locale(studio.language),"f",1) }
+    function adviceWord(level) {
+        return level===1 ? loc("flüssig","smooth","akıcı") : level===2 ? loc("brauchbar","usable","kullanılabilir")
+             : level===3 ? loc("langsam","slow","yavaş") : level===4 ? loc("passt voraussichtlich nicht","probably does not fit","muhtemelen sığmaz") : ""
+    }
+    function adviceTone(level) { return ["#b0bacb","#85efad","#f1ca79","#ffa866","#ff969e"][level] || "#b0bacb" }
+    function adviceVerdict(a) {
+        const mark=["?","●","◐","◔","✕"][a.level] || "?"
+        return mark+" "+(a.level>0 ? loc("Auf deinem Gerät: ","On your device: ","Cihazında: ")+adviceWord(a.level)
+            : loc("Noch keine verlässliche Schätzung","No reliable estimate yet","Henüz güvenilir tahmin yok"))
+    }
+    function adviceSpeed(a) {
+        if (!(a.high>0)) return ""
+        const low=adviceNumber(a.low), high=adviceNumber(a.high)
+        return loc("ca. ","approx. ","yaklaşık ")+(low===high?low:low+"–"+high)+loc(" Tok/s"," tok/s"," tok/sn")
+    }
+    function adviceBasis(a) {
+        if (a.level===4) return loc("Zu wenig Speicher; keine Geschwindigkeit berechnet.","Not enough memory; no speed calculated.","Bellek yetersiz; hız hesaplanmadı.")
+        if (a.basis===1) return loc("Genau dieses Modell wurde auf gleicher Hardware gemessen: ","This exact model was measured on the same hardware: ","Tam olarak bu model aynı donanımda ölçüldü: ")+adviceGib(a.measured)+loc(" Tok/s."," tok/s."," tok/sn.")
+        if (!(a.high>0)) return a.coarse>0 ? loc("Keine passende Messung. Grobe Einordnung: eher ","No matching measurement. Rough category: probably ","Uygun ölçüm yok. Kaba değerlendirme: muhtemelen ")+adviceWord(a.coarse)+"."
+            : loc("Keine passende Messung für diese Kombination.","No matching measurement for this combination.","Bu kombinasyon için uygun ölçüm yok.")
+        return (a.basis===2 ? loc("Hochrechnung aus Messungen mit gleicher Grafikkarte","Estimate from measurements with the same graphics card","Aynı ekran kartındaki ölçümlerden tahmin")
+            : loc("Hochrechnung aus Messungen auf ähnlicher Hardware","Estimate from measurements on similar hardware","Benzer donanımdaki ölçümlerden tahmin"))
+            +" · "+(a.confidence===2 ? loc("mittlere Sicherheit","medium confidence","orta güven") : loc("geringe Sicherheit","low confidence","düşük güven"))
+    }
+    function adviceMemory(a) {
+        if (!(a.need>0)) return ""
+        const kind=a.mode===2 ? "VRAM" : a.mode===3 ? "RAM + VRAM" : "RAM", k=Math.round(a.context/1024)+"k"
+        let text=loc("Speicher: ca. ","Memory: approx. ","Bellek: yaklaşık ")+adviceGib(a.need)
+            +(a.available>0 ? " / "+adviceGib(a.available)+" GiB "+kind : " GiB")
+            +" · "+loc("davon Kontext ","including context ","bağlam payı ")+"("+k+") "+adviceGib(a.kv)+" GiB"
+        const where=a.mode===1 ? "CPU" : a.mode===2 ? "GPU" : a.mode===4 ? loc("integrierte GPU","integrated GPU","tümleşik GPU")
+            : a.mode===3 ? "GPU + CPU ("+loc("ca. ","approx. ","yaklaşık ")+Math.round(a.gpuShare*100)+" % GPU)" : ""
+        return text+(where && a.level!==4 ? "\n"+loc("Läuft voraussichtlich auf: ","Expected to run on: ","Beklenen çalışma: ")+where : "")
+    }
+    function adviceNotes(a) {
+        const out=[], add=function(bit,text) { if (a.notes & bit) out.push("• "+text) }
+        add(1,loc("Noch keine Variante gewählt; gerechnet mit Q4_K_M.","No variant selected yet; calculated for Q4_K_M.","Henüz varyant seçilmedi; Q4_K_M ile hesaplandı."))
+        add(2,loc("Architektur unbekannt; als Dense gerechnet. Ein MoE-Modell wäre schneller.","Architecture unknown; calculated as dense. A MoE model would be faster.","Mimari bilinmiyor; Dense olarak hesaplandı. MoE modeli daha hızlı olur."))
+        add(4,loc("Modellgröße aus Dateigröße und Quantisierung abgeleitet.","Model size derived from file size and quantization.","Model boyutu, dosya boyutu ve nicemlemeden türetildi."))
+        add(8,loc("Name und Dateigröße widersprechen sich; die Dateigröße zählt.","Name and file size disagree; the file size is used.","Ad ve dosya boyutu çelişiyor; dosya boyutu esas alındı."))
+        add(16,loc("MoE ohne Angabe der aktiven Gewichte; deshalb keine Tok/s.","MoE without a stated number of active weights, so no tok/s.","Etkin ağırlık sayısı belirtilmeyen MoE; bu yüzden tok/sn yok."))
+        if (a.moe && a.active>0) out.push("• "+loc("MoE: alle Gewichte belegen Speicher (","MoE: all weights occupy memory (","MoE: tüm ağırlıklar bellek kullanır (")+adviceGib(a.params)+"B); "
+            +loc("je Token aktiv: ","active per token: ","token başına etkin: ")+adviceGib(a.active)+"B.")
+        add(32,loc("Speicher wird knapp; andere Apps können das Modell ausbremsen.","Memory will be tight; other apps can slow the model down.","Bellek sınırda; diğer uygulamalar modeli yavaşlatabilir."))
+        add(64,loc("Die Engine hat noch keine GPU bestätigt; ohne GPU-Engine läuft das Modell auf der CPU.","The engine has not confirmed a GPU yet; without a GPU engine the model runs on the CPU.","Motor henüz GPU doğrulamadı; GPU motoru olmadan model CPU üzerinde çalışır."))
+        add(128,loc("Für diese Hardware liegt keine Vergleichsmessung vor.","There is no comparison measurement for this hardware.","Bu donanım için karşılaştırma ölçümü yok."))
+        add(256,loc("RAM-Takt und Kanäle sind nicht bekannt und ändern das Tempo stark.","RAM speed and channels are unknown and change the speed considerably.","RAM hızı ve kanal sayısı bilinmiyor; hızı önemli ölçüde değiştirir."))
+        add(512,loc("Je voller der Kontext, desto langsamer. Der untere Wert gilt für vollen Kontext.","The fuller the context, the slower. The lower value applies to a full context.","Bağlam doldukça yavaşlar. Alt değer dolu bağlam içindir."))
+        out.push("• "+loc("Kontextbedarf aus der Modellgröße geschätzt. Hitze, Akkubetrieb und andere Apps sind nicht eingerechnet.","Context memory estimated from model size. Heat, battery mode and other apps are not included.","Bağlam belleği model boyutundan tahmin edildi. Isı, pil modu ve diğer uygulamalar dâhil değildir."))
+        return out.join("\n")
+    }
+    function adviceTested(t) { return t.device+" · "+t.model+" · "+adviceGib(t.tps)+loc(" Tok/s"," tok/s"," tok/sn") }
+    component AdvisorCard: Rectangle {
+        id:advisorCard
+        objectName:"advisorCard"
+        required property var metadata
+        property bool compact:false
+        property bool expanded:false
+        property var accel:presentation.acceleration
+        property int engineState:accel.state==="enumerated" ? (accel.gpu ? 1 : 2) : 0
+        // gpuName: re-evaluate when the local GPU query finishes.
+        property var advice:(catalog.gpuName, catalog.advice(metadata,studio.contextSize,engineState))
+        property color tint:win.adviceTone(advice.level)
+        implicitHeight:advisorColumn.implicitHeight+16
+        radius:8
+        color:Qt.rgba(tint.r,tint.g,tint.b,0.08)
+        border.color:Qt.rgba(tint.r,tint.g,tint.b,0.4); border.width:1
+        Accessible.name:win.adviceVerdict(advice)+" "+win.adviceSpeed(advice)
+        ColumnLayout {
+            id:advisorColumn
+            anchors { left:parent.left; right:parent.right; top:parent.top; margins:8 }
+            spacing:3
+            RowLayout {
+                Layout.fillWidth:true
+                Label { objectName:"adviceVerdict"; Layout.fillWidth:true; wrapMode:Text.Wrap; font.bold:true; color:advisorCard.tint; text:win.adviceVerdict(advisorCard.advice) }
+                Label { objectName:"adviceSpeed"; font.bold:true; color:win.fg; text:win.adviceSpeed(advisorCard.advice); visible:text.length>0 }
+            }
+            Label { Layout.fillWidth:true; wrapMode:Text.Wrap; font.pixelSize:11; color:win.subdued; text:win.adviceBasis(advisorCard.advice) }
+            Label { Layout.fillWidth:true; wrapMode:Text.Wrap; font.pixelSize:11; color:win.subdued; visible:!advisorCard.compact && text.length>0; text:win.adviceMemory(advisorCard.advice) }
+            Label {
+                Layout.fillWidth:true; wrapMode:Text.Wrap; font.pixelSize:11; color:win.subdued
+                visible:!advisorCard.compact && !advisorCard.expanded && advisorCard.advice.level!==4 && advisorCard.advice.tested.length>0
+                text:visible ? win.loc("Zum Vergleich gemessen: ","Measured for comparison: ","Karşılaştırma için ölçülen: ")+win.adviceTested(advisorCard.advice.tested[0]) : ""
+            }
+            Chip {
+                objectName:"adviceDetails"; quiet:true; visible:!advisorCard.compact
+                text:advisorCard.expanded ? win.loc("Weniger anzeigen","Show less","Daha az göster") : win.loc("Vergleichsmessungen und Annahmen","Comparison measurements and assumptions","Karşılaştırma ölçümleri ve varsayımlar")
+                onClicked:advisorCard.expanded=!advisorCard.expanded
+            }
+            Repeater {
+                model:advisorCard.expanded ? advisorCard.advice.tested : []
+                delegate: ColumnLayout {
+                    id:testedRow
+                    required property var modelData
+                    Layout.fillWidth:true; spacing:1
+                    Label { Layout.fillWidth:true; wrapMode:Text.Wrap; font.pixelSize:11; color:win.fg; text:win.adviceTested(testedRow.modelData) }
+                    Label {
+                        Layout.fillWidth:true; wrapMode:Text.Wrap; font.pixelSize:10; color:win.subdued; textFormat:Text.PlainText
+                        text:testedRow.modelData.backend+" · "+win.loc("128 Tokens erzeugt, kurzer Kontext","128 tokens generated, short context","128 token üretildi, kısa bağlam")
+                            +(testedRow.modelData.build ? " · llama.cpp "+testedRow.modelData.build : "")+" · "
+                            +(testedRow.modelData.sourceState ? win.loc("Quelle, Stand ","source as of ","kaynak tarihi ") : "")+testedRow.modelData.date
+                    }
+                    Chip { quiet:true; text:win.loc("Quelle öffnen ↗","Open source ↗","Kaynağı aç ↗"); onClicked:Qt.openUrlExternally(testedRow.modelData.url) }
+                }
+            }
+            Label { Layout.fillWidth:true; wrapMode:Text.Wrap; font.pixelSize:11; color:win.subdued; visible:advisorCard.expanded; text:visible ? win.adviceNotes(advisorCard.advice) : "" }
+        }
+    }
     Menu {
         id: modelMenu
         objectName:"textModelMenu"
@@ -1337,10 +1535,48 @@ ApplicationWindow {
             onTriggered: Qt.callLater(function(){ modelFile.open() })
         }
         MenuItem {
+            objectName: "runtimeEngineAction"
+            text: win.loc("llama.cpp Engine …","llama.cpp engine …","llama.cpp motoru …")
+            onTriggered: Qt.callLater(function(){ runtimeDialog.open() })
+        }
+        MenuItem {
             objectName:"checkLocalServerAction"
             text:win.loc("Lokalen Server prüfen","Check local server","Yerel sunucuyu denetle")
             enabled:!studio.busy && !studio.modelTransition
             onTriggered:Qt.callLater(function(){ serverCheck.open(); studio.probe() })
+        }
+    }
+    FileDialog {
+        id: runtimeFile
+        title: win.loc("Vorhandenen llama-server wählen","Choose existing llama-server","Mevcut llama-server seç")
+        options: FileDialog.DontUseNativeDialog | FileDialog.ReadOnly
+        onAccepted: runtimeDialog.notice=studio.selectRuntime(selectedFile)?"":win.loc("Bitte eine ausführbare llama-server-Datei wählen.","Choose an executable llama-server file.","Çalıştırılabilir llama-server dosyası seçin.")
+    }
+    Dialog {
+        id: runtimeDialog
+        objectName: "runtimeEngineDialog"
+        anchors.centerIn: parent
+        width: Math.min(540,win.width-24); height: Math.min(win.height-32, runtimeContent.implicitHeight+76)
+        title: win.loc("Lokale llama.cpp Engine","Local llama.cpp engine","Yerel llama.cpp motoru")
+        modal: true; standardButtons: Dialog.Close
+        property string notice: ""
+        ScrollView {
+            anchors.fill: parent; clip:true; contentWidth:availableWidth
+            ColumnLayout {
+                id: runtimeContent; width:parent.width; spacing: 10
+                Label { Layout.fillWidth:true; wrapMode:Text.Wrap; color:studio.runtimePath.length?win.mint:win.subdued; text:studio.runtimePath.length?win.loc("Engine gefunden","Engine detected","Motor bulundu"):win.loc("Keine llama.cpp Engine gefunden. Wähle eine vorhandene Engine oder installiere die offizielle CPU-Version.","No llama.cpp engine found. Select an existing engine or install the official CPU version.","llama.cpp motoru bulunamadı. Mevcut motoru seçin veya resmi CPU sürümünü kurun.") }
+                Label { objectName: "runtimeConfigError"; Layout.fillWidth:true; visible:studio.runtimeConfigError.length>0; wrapMode:Text.WrapAnywhere; color:"#ffb676"; textFormat:Text.PlainText; text:win.loc("HIKMETGAH_LLAMA_SERVER zeigt auf keine ausführbare Datei: ","HIKMETGAH_LLAMA_SERVER is not an executable file: ","HIKMETGAH_LLAMA_SERVER çalıştırılabilir bir dosya değil: ")+studio.runtimeConfigError }
+                Label { objectName: "runtimeDetectedPath"; Layout.fillWidth:true; visible:studio.runtimePath.length>0; wrapMode:Text.WrapAnywhere; color:win.subdued; text:studio.runtimePath }
+                Button { objectName:"runtimeSelectButton"; Layout.fillWidth:true; enabled:!studio.ownsServer&&!studio.busy&&!studio.modelTransition&&!studio.runtimeInstalling; text:win.loc("Vorhandene Engine auswählen","Choose existing engine","Mevcut motoru seç");onClicked:runtimeFile.open() }
+                Button { objectName:"runtimeResetButton"; Layout.fillWidth:true; enabled:!studio.ownsServer&&!studio.busy&&!studio.modelTransition&&!studio.runtimeInstalling; text:win.loc("Automatisch erkennen","Detect automatically","Otomatik algıla");onClicked:studio.resetRuntime() }
+                Label { Layout.fillWidth:true; wrapMode:Text.Wrap; color:win.subdued; text:win.loc("Die Installation lädt nur die geprüfte llama.cpp CPU-Engine von GitHub. Modelle und Chats bleiben unverändert. Eine vorhandene GPU-Engine wird nicht ersetzt.","Installation downloads only the verified llama.cpp CPU engine from GitHub. Models and chats remain untouched. Existing GPU engines are not replaced.","Kurulum yalnızca doğrulanmış llama.cpp CPU motorunu GitHub'dan indirir. Modeller ve sohbetler korunur; mevcut GPU motoru değiştirilmez.") }
+                Button { objectName:"runtimeInstallButton"; Layout.fillWidth:true; visible:studio.runtimePath.length===0&&studio.runtimeConfigError.length===0; enabled:!studio.runtimeInstalling&&!studio.ownsServer&&!studio.busy&&!studio.modelTransition; text:win.loc("CPU-Engine herunterladen und installieren","Download and install CPU engine","CPU motorunu indir ve kur");onClicked:studio.installRuntime() }
+                ProgressBar { Layout.fillWidth:true; visible:studio.runtimeInstalling; indeterminate:true }
+                Button { visible:studio.runtimeInstalling; Layout.fillWidth:true; text:win.loc("Abbrechen","Cancel","İptal");onClicked:studio.cancelRuntimeInstall() }
+                Label { Layout.fillWidth:true; wrapMode:Text.Wrap; color:win.subdued; text:studio.runtimeInstallStatus==="installing"?win.loc("Engine wird installiert …","Installing engine …","Motor kuruluyor …"):studio.runtimeInstallStatus==="ready"?win.loc("Engine bereit. Du kannst dein Modell starten.","Engine ready. You can start your model.","Motor hazır. Modelinizi başlatabilirsiniz."):studio.runtimeInstallStatus==="failed"?win.loc("Installation fehlgeschlagen. Prüfe die Meldung.","Installation failed. Check the message.","Kurulum başarısız. Mesajı kontrol edin."):studio.runtimeInstallStatus==="cancelled"?win.loc("Abgebrochen","Cancelled","İptal edildi"):"" }
+                Label { Layout.fillWidth:true; visible:studio.runtimeInstallLog.length>0; wrapMode:Text.WrapAnywhere; color:win.subdued; font.pixelSize:11; text:studio.runtimeInstallLog }
+                Label { Layout.fillWidth:true; visible:runtimeDialog.notice.length>0; wrapMode:Text.Wrap; color:"#ffb676"; text:runtimeDialog.notice }
+            }
         }
     }
     FolderDialog {
@@ -1471,9 +1707,8 @@ ApplicationWindow {
             Label {
                 Layout.fillWidth: true; color: win.subdued; wrapMode: Text.Wrap
                 text: catalog.cpuName + " · " + catalog.cpuThreads + " " + win.loc("logische CPUs", "logical CPUs", "mantıksal CPU") + "\n" + catalog.ramGiB.toLocaleString(Qt.locale(studio.language), "f", 1) + " GiB RAM · "
-                      + win.loc("Schätzung mit Reserve; GPU-Auslastung wird nicht eingerechnet.",
-                                "Estimate includes headroom, not GPU usage.",
-                                "Tahmin bellek payı içerir; GPU kullanımı hesaba katılmaz.") + "\nGPU: " + (catalog.gpuInfo || win.loc("Nicht erkannt", "Not detected", "Algılanmadı"))
+                      + win.loc("Einschätzung für ", "Estimates for ", "Tahmin bağlamı: ") + Math.round(studio.contextSize/1024) + "k "
+                      + win.loc("Kontext, nur auf diesem Gerät berechnet.", "context, calculated only on this device.", "yalnızca bu cihazda hesaplanır.") + "\nGPU: " + (catalog.gpuName || catalog.gpuInfo || win.loc("Nicht erkannt", "Not detected", "Algılanmadı"))
             }
             RowLayout {
                 Layout.fillWidth:true
@@ -1564,11 +1799,14 @@ ApplicationWindow {
             ListView {
                 Layout.fillHeight: true; Layout.fillWidth: true; clip: true
                 model: discovery.localTab ? catalog.installed : catalog.items
-                delegate: RowLayout {
+                spacing: 6
+                delegate: ColumnLayout {
                     id: discovered
                     required property var modelData
                     required property int index
-                    width: ListView.view.width; spacing: 8
+                    width: ListView.view.width; spacing: 5
+                    RowLayout {
+                    Layout.fillWidth: true; spacing: 8
                     ColumnLayout {
                         Layout.fillWidth: true; spacing: 2
                         Label { Layout.fillWidth: true; elide: Text.ElideMiddle; text: discovered.modelData.name; color: win.fg }
@@ -1605,7 +1843,7 @@ ApplicationWindow {
                         FitBadge {
                             Layout.alignment:Qt.AlignRight
                             fit:discovered.modelData.fit || ""
-                            visible:!!discovered.modelData.bytes || !!discovered.modelData.localPath
+                            visible:discovery.localTab
                         }
                     }
                     Chip {
@@ -1621,6 +1859,13 @@ ApplicationWindow {
                         enabled: !studio.ownsServer && !studio.busy && catalog.state !== "downloading"
                         text: win.loc("Löschen", "Delete", "Sil")
                         onClicked: { removeModel.modelPath = discovered.modelData.localPath; removeModel.modelLabel = discovered.modelData.name; removeModel.open() }
+                    }
+                    }
+                    AdvisorCard {
+                        Layout.fillWidth: true; Layout.bottomMargin: 8
+                        visible: !discovery.localTab
+                        metadata: discovered.modelData
+                        compact: !discovered.modelData.file
                     }
                 }
             }

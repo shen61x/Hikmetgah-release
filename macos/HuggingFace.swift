@@ -21,6 +21,13 @@ struct HubRepo: Codable, Identifiable {
     let gated: Gate?
     let tags: [String]?
     let sha: String?
+    var gguf: Info? = nil
+    /// Optional hub metadata; an unexpected shape must never hide the repository.
+    struct Info: Codable {
+        let total: Double?
+        private enum CodingKeys: String, CodingKey { case total }
+        init(from decoder: Decoder) throws { total = try? decoder.container(keyedBy:CodingKeys.self).decode(Double.self,forKey:.total) }
+    }
     struct Gate: Codable {
         let enabled: Bool
         init(from decoder: Decoder) throws {
@@ -55,8 +62,9 @@ struct SavedGGUF: Codable, Identifiable {
     let firstFile: String
     let bytes: Int64
     var verifiedParts: [HubFile]? = nil
+    var storageRoot: URL? = nil
     var title: String { URL(fileURLWithPath: label).lastPathComponent }
-    var folder: URL { Hub.root.appendingPathComponent(id.uuidString, isDirectory: true) }
+    var folder: URL { (storageRoot ?? Hub.root).appendingPathComponent(id.uuidString, isDirectory: true) }
     var url: URL { folder.appendingPathComponent(firstFile) }
 }
 final class HubDelegate: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
@@ -151,6 +159,34 @@ enum LocalModelPresence { case managed(SavedGGUF), configured }
 enum Hub {
     static let base = URL(string: "https://huggingface.co")!
     static let root = ChatDisk.url.deletingLastPathComponent().appendingPathComponent("Modelle", isDirectory: true)
+    static let downloadKey = "hikmetgah.textModelDownloadBookmark"
+    static let historyKey = "hikmetgah.textModelLocations"
+    static func resolve(_ data:Data) -> URL? {
+        var stale=false
+        guard let url=try? URL(resolvingBookmarkData:data,options:[.withoutUI,.withoutMounting],relativeTo:nil,bookmarkDataIsStale:&stale), !stale,
+              let info=try? url.resourceValues(forKeys:[.isDirectoryKey,.isSymbolicLinkKey]),info.isDirectory == true,info.isSymbolicLink != true else {return nil}
+        return url
+    }
+    static var downloadRoot: URL? {
+        guard let bookmark=UserDefaults.standard.data(forKey:downloadKey) else {return root}
+        return resolve(bookmark)
+    }
+    static func chooseDownloadRoot(_ url:URL) throws {
+        let values=try url.resourceValues(forKeys:[.isDirectoryKey,.isSymbolicLinkKey])
+        guard values.isDirectory == true, values.isSymbolicLink != true, FileManager.default.isWritableFile(atPath:url.path) else {throw HubError.badFile}
+        let bookmark=try url.bookmarkData(options:[],includingResourceValuesForKeys:nil,relativeTo:nil)
+        var history=UserDefaults.standard.array(forKey:historyKey) as? [Data] ?? []
+        if !history.contains(bookmark) {history.append(bookmark)}
+        UserDefaults.standard.set(history,forKey:historyKey)
+        UserDefaults.standard.set(bookmark,forKey:downloadKey)
+    }
+    static var libraryRoots: [URL] {
+        var result=[root]
+        for data in UserDefaults.standard.array(forKey:historyKey) as? [Data] ?? [] {
+            if let url=resolve(data), !result.contains(where:{$0.standardizedFileURL == url.standardizedFileURL}) {result.append(url)}
+        }
+        return result
+    }
     static let session: URLSession = {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 60
@@ -205,6 +241,7 @@ enum Hub {
         }
         var c = URLComponents(url: adding(["api","models"]), resolvingAgainstBaseURL: false)!
         c.queryItems = [.init(name:"search",value:term), .init(name:"filter",value:"gguf"), .init(name:"sort",value:"downloads"), .init(name:"direction",value:"-1"), .init(name:"limit",value:"25")]
+        c.queryItems? += ["tags","sha","gated","gguf"].map { .init(name:"expand[]",value:$0) }
         let items: [HubRepo] = try await read(c.url!)
         return items.filter { !($0.gated?.enabled ?? false) }
     }
@@ -258,25 +295,30 @@ enum Hub {
         return singles.sorted { $0.bytes < $1.bytes }
     }
     static func library() -> [SavedGGUF] {
-        let folders = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
-        return folders.compactMap { folder -> SavedGGUF? in
-            guard let bytes = try? Data(contentsOf:folder.appendingPathComponent("model.json")),
-                  let item = try? JSONDecoder().decode(SavedGGUF.self, from:bytes),
-                  item.id.uuidString == folder.lastPathComponent, modelName(item.firstFile), !auxiliary(item.firstFile),
-                  FileManager.default.isReadableFile(atPath:item.url.path) else { return nil }
-            return item
+        var seen=Set<UUID>()
+        return libraryRoots.flatMap { directory in
+            let folders=(try? FileManager.default.contentsOfDirectory(at:directory,includingPropertiesForKeys:[.isDirectoryKey,.isSymbolicLinkKey])) ?? []
+            return folders.compactMap { folder -> SavedGGUF? in
+                guard let info=try? folder.resourceValues(forKeys:[.isDirectoryKey,.isSymbolicLinkKey]),info.isDirectory == true,info.isSymbolicLink != true,
+                      let bytes=try? Data(contentsOf:folder.appendingPathComponent("model.json")),
+                      var item=try? JSONDecoder().decode(SavedGGUF.self,from:bytes),item.id.uuidString == folder.lastPathComponent,
+                      modelName(item.firstFile),!auxiliary(item.firstFile) else {return nil}
+                item.storageRoot=directory
+                guard FileManager.default.isReadableFile(atPath:item.url.path),seen.insert(item.id).inserted else {return nil}
+                return item
+            }
         }.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
     }
-    static func delete(_ item: SavedGGUF, in directory: URL = root) throws {
-        let folder = directory.appendingPathComponent(item.id.uuidString,isDirectory:true)
-        let values = try folder.resourceValues(forKeys:[.isDirectoryKey,.isSymbolicLinkKey])
+    static func delete(_ item: SavedGGUF, in directory: URL? = nil) throws {
+        let base=directory ?? item.storageRoot ?? root
+        if directory == nil && !libraryRoots.contains(where:{$0.standardizedFileURL == base.standardizedFileURL}) {throw HubError.badFile}
+        let folder=base.appendingPathComponent(item.id.uuidString,isDirectory:true)
+        let values=try folder.resourceValues(forKeys:[.isDirectoryKey,.isSymbolicLinkKey])
         guard values.isDirectory == true, values.isSymbolicLink != true,
-              let data = try? Data(contentsOf:folder.appendingPathComponent("model.json")),
-              let stored = try? JSONDecoder().decode(SavedGGUF.self,from:data),
+              let data=try? Data(contentsOf:folder.appendingPathComponent("model.json")),
+              let stored=try? JSONDecoder().decode(SavedGGUF.self,from:data),
               stored.id == item.id, stored.repo == item.repo, stored.revision == item.revision,
-              stored.label == item.label, stored.firstFile == item.firstFile, modelName(stored.firstFile) else {
-            throw HubError.badFile
-        }
+              stored.label == item.label, stored.firstFile == item.firstFile, modelName(stored.firstFile) else {throw HubError.badFile}
         try FileManager.default.removeItem(at:folder)
     }
     static func complete(_ parts: [HubFile], in directory: URL, first: String) -> Bool {
@@ -307,13 +349,13 @@ enum Hub {
         guard let left = fingerprint(lhs), let right = fingerprint(rhs) else { return false }
         return left == right
     }
-    static func existing(_ v: HubVariant, library: [SavedGGUF], in directory: URL = root) -> LocalModelPresence? {
+    static func existing(_ v: HubVariant, library: [SavedGGUF], in directory: URL? = nil) -> LocalModelPresence? {
         if configured(v) { return .configured }
         for item in library where item.bytes == v.bytes {
             let pinned = item.repo.caseInsensitiveCompare(v.repo) == .orderedSame && item.revision == v.revision && item.label == v.label
             let parts = item.verifiedParts ?? v.files
             guard pinned || (item.verifiedParts != nil && sameContents(parts,v.files)) else { continue }
-            let folder = directory.appendingPathComponent(item.id.uuidString,isDirectory:true)
+            let folder = (directory ?? item.storageRoot ?? root).appendingPathComponent(item.id.uuidString,isDirectory:true)
             if complete(parts,in:folder,first:item.firstFile) { return .managed(item) }
         }
         return nil
@@ -338,7 +380,8 @@ enum Hub {
         guard let repo = path(choice.repo), repo.count == 2, component(choice.revision),
               !choice.files.contains(where:{ auxiliary($0.path) }),
               let first = choice.files.first, let firstName = modelPath(first.path)?.last else { throw HubError.incompatible }
-        let object = SavedGGUF(id: UUID(), repo: choice.repo, revision: choice.revision, label: choice.label, firstFile: firstName, bytes: choice.bytes, verifiedParts:choice.files)
+        guard let chosenRoot=downloadRoot else {throw LocalError.file(T("Der ausgewählte Downloadordner ist nicht verfügbar. Bitte verbinde den Datenträger oder wähle den Standardordner."))}
+        let object = SavedGGUF(id: UUID(), repo: choice.repo, revision: choice.revision, label: choice.label, firstFile: firstName, bytes: choice.bytes, verifiedParts:choice.files,storageRoot:chosenRoot)
         let fm = FileManager.default
         try fm.createDirectory(at: object.folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         var success = false
@@ -378,6 +421,26 @@ enum Hub {
         guard hex == sha.lowercased().replacingOccurrences(of:"sha256:",with:"") else { throw HubError.checksum }
     }
 }
+// The mode records the successful launch configuration; it is not a GPU utilization measurement.
+enum HubExecutionMode: Equatable {
+    enum CPUReason: Equatable {
+        case anotherServer, gpuStartFailed
+        var message: String {
+            switch self {
+            case .anotherServer: return T("Läuft auf CPU (langsamer): anderer llama-server aktiv.")
+            case .gpuStartFailed: return T("Läuft auf CPU (langsamer): GPU-Start fehlgeschlagen.")
+            }
+        }
+    }
+    case gpu, cpu(CPUReason)
+    static func initial(memoryBytes:UInt64,anotherServer:Bool) -> Self {
+        memoryBytes <= 16 * 1024 * 1024 * 1024 && anotherServer ? .cpu(.anotherServer) : .gpu
+    }
+    var isCPU: Bool { if case .cpu = self {return true};return false }
+    var extraArguments: [String] {
+        isCPU ? ["-ngl","0","-b","256","-ub","128","--no-warmup"] : ["-ngl","99","--flash-attn","on"]
+    }
+}
 @MainActor final class HubEngine {
     static let shared = HubEngine()
     static let base = URL(string:"http://127.0.0.1:8098")!
@@ -385,17 +448,25 @@ enum Hub {
     private var process: ServerLifetime?
     private var activeID: UUID?
     private var loadedContext: Int?
+    private var loadedMode: HubExecutionMode?
+    private var loadedDevice:MacDeviceEvidence = .unknown
+    func deviceEvidence(_ item:SavedGGUF) -> MacDeviceEvidence { isRunning(item) ? loadedDevice : .unknown }
+    func executionMode(_ item: SavedGGUF) -> HubExecutionMode? { isRunning(item) ? loadedMode : nil }
     func isRunning(_ item: SavedGGUF) -> Bool { activeID == item.id && process?.isRunning == true }
     func stop() {
         if let process, process.isRunning { process.terminate() }
         process = nil
         activeID = nil
         loadedContext = nil
+        loadedMode = nil
+        loadedDevice = .unknown
     }
     func stopAndWait() async throws {
         let old = process
         let oldID = activeID
         let oldContext = loadedContext
+        let oldMode = loadedMode
+        let oldDevice = loadedDevice
         stop()
         for _ in 0..<24 {
             if old?.isRunning != true { return }
@@ -404,28 +475,33 @@ enum Hub {
         process = old
         activeID = oldID
         loadedContext = oldContext
+        loadedMode = oldMode
+        loadedDevice = oldDevice
         throw LocalError.startup(T("Das Modell wird noch beendet. Prüfe den Status bitte erneut."))
     }
-    func start(_ item: SavedGGUF,contextTokens: Int = 4096) async throws {
-        if activeID == item.id, loadedContext == contextTokens, process?.isRunning == true, await LocalQwen.ready(Self.base) { return }
+    func start(_ item: SavedGGUF, contextTokens: Int = 4096, retryGPU: Bool = false) async throws {
+        if !retryGPU, activeID == item.id, loadedContext == contextTokens, process?.isRunning == true, await LocalQwen.ready(Self.base) { return }
         try await stopAndWait()
-        try await LocalQwen.stopDefault()
-        let constrained = ProcessInfo.processInfo.physicalMemory <= 16 * 1024 * 1024 * 1024
-        if constrained && (otherServerRunning()) {
-            try await launch(item,contextTokens:contextTokens,mtp:false,cpu:true)
+        // Only stop a process whose lifetime is owned by this app. Never stop another llama-server.
+        try await LocalQwen.stopOwned()
+        let initial = HubExecutionMode.initial(memoryBytes:ProcessInfo.processInfo.physicalMemory,anotherServer:otherServerRunning())
+        if initial.isCPU {
+            // A GPU retry rechecks the constraint; if the other server is still active, keep the safe CPU mode.
+            try await launch(item,contextTokens:contextTokens,mtp:false,mode:initial)
             return
         }
         let url = item.url
         let hasMTP = await Task.detached(priority:.utility) { EmbeddedDraft.hasMTP(url) }.value
         if hasMTP {
-            do { try await launch(item,contextTokens:contextTokens,mtp:true); return }
+            do { try await launch(item,contextTokens:contextTokens,mtp:true,mode:.gpu); return }
             catch is CancellationError { throw CancellationError() }
             catch { try await stopAndWait() }
         }
-        do { try await launch(item,contextTokens:contextTokens,mtp:false) }
+        do { try await launch(item,contextTokens:contextTokens,mtp:false,mode:.gpu) }
         catch HubError.startFailed {
             try Task.checkCancellation()
-            try await launch(item,contextTokens:contextTokens,mtp:false,cpu:true)
+            try await stopAndWait()
+            try await launch(item,contextTokens:contextTokens,mtp:false,mode:.cpu(.gpuStartFailed))
         }
     }
     private func otherServerRunning() -> Bool {
@@ -436,23 +512,27 @@ enum Hub {
         do { try probe.run(); probe.waitUntilExit(); return probe.terminationStatus == 0 }
         catch { return false }
     }
-    private func launch(_ item: SavedGGUF,contextTokens: Int,mtp: Bool,cpu:Bool = false) async throws {
-        var args = ["-m",item.url.path,"--alias",Self.alias,"--host","127.0.0.1","--port","8098","-ngl",cpu ? "0" : "99","-c",String(contextTokens),"--parallel","1","--cache-ram","0","--offline","--no-webui-mcp-proxy","--no-agent","--no-reasoning-preserve"]
-        if cpu { args += ["-b","256","-ub","128","--no-warmup"] }
-        else { args += ["--flash-attn","on"] }
+    private func launch(_ item: SavedGGUF,contextTokens: Int,mtp: Bool,mode:HubExecutionMode) async throws {
+        // Do not mistake a different listener for our own newly launched process.
+        guard !(await LocalQwen.ready(Self.base)) else {throw HubError.startFailed}
+        var args = ["-m",item.url.path,"--alias",Self.alias,"--host","127.0.0.1","--port","8098","-c",String(contextTokens),"--parallel","1","--cache-ram","0","--offline","--no-webui-mcp-proxy","--no-agent","--no-reasoning-preserve"]
+        args += mode.extraArguments
         if mtp { args += EmbeddedDraft.flags }
-        let p = try ServerLifetime(command:["--run",LlamaRuntime.serverURL().path] + args)
+        let engine=try LlamaRuntime.serverURL().path
+        let diagnostic=await MacDeviceEvidence.diagnosticArguments(engine:engine,args:args)
+        let capture=StartupBackendCapture()
+        let p = try ServerLifetime(command:["--run",engine] + diagnostic,startupCapture:capture)
         process = p
         activeID = item.id
         loadedContext = contextTokens
         do {
-            for _ in 0..<(cpu ? 480 : 90) {
+            for _ in 0..<(mode.isCPU ? 480 : 90) {
                 try Task.checkCancellation()
                 guard p.isRunning else { throw HubError.startFailed }
-                if await LocalQwen.ready(Self.base) { return }
+                if await LocalQwen.ready(Self.base) { try await Task.sleep(for:.milliseconds(100)); loadedMode=mode; loadedDevice=capture.finish(forcedCPU:mode.isCPU); return }
                 try await Task.sleep(for:.milliseconds(500))
             }
             throw HubError.startFailed
-        } catch { try? await stopAndWait(); throw error }
+        } catch { _=capture.finish(); try? await stopAndWait(); throw error }
     }
 }

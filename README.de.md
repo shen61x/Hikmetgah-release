@@ -2,6 +2,8 @@
 
 Native KI-App für Apple Silicon und Linux x86-64. Chat, Coding, Audio und Bild-Workflows direkt im Chat. Modellinferenz läuft lokal; Internet nur für die Modellsuche und optionale erstmalige Einrichtung/Downloads.
 
+**Vor dem Download wissen, ob ein Modell passt (Quellstand):** Die Modellübersicht schätzt je Variante Tempo, Speicherbedarf und Ausführung auf CPU/GPU und nennt echte Vergleichsmessungen mit Quelle. [Methode, Grenzen und Quellen](docs/MODEL-ADVISOR.md) · [Teststatus](TESTSTATUS-model-advisor.md)
+
 **Neue Linux-Funktion:** Oben im Chat unter **Bildmodelle** lässt sich
 FLUX.2 Klein 4B Q4 direkt einrichten (5,29 GB Modelle plus Python/Engine).
 Unter **Modellspeicher** lassen sich die Zielordner für Sprach- und Audio-
@@ -9,11 +11,13 @@ Modelle frei wählen. Den Bildmodellordner wählst du im Bildmodell-Dialog.
 Vorhandene Dateien werden nicht automatisch verschoben oder gelöscht.
 
 
-**Aktueller getesteter Quellcode:** [1.3.11 Preview](https://github.com/shen61x/Hikmetgah-release/tree/e5c36ba9cc78ddc1625790361fa19d71d48f8815) mit Vulkan, Metal und CPU/GPU-Anzeige. Das ZIP unten ist auf den geprüften Commit festgelegt; es gibt kein neues Binärrelease.
+**Historischer Snapshot (älter, zuvor geprüft):** [1.3.11 Preview auf `e5c36ba`](https://github.com/shen61x/Hikmetgah-release/tree/e5c36ba9cc78ddc1625790361fa19d71d48f8815) mit Vulkan, Metal und CPU/GPU-Anzeige. Das festgelegte ZIP unter „Linux installieren“ ist dieser ältere Stand ohne die später zusammengeführten Änderungen; es gibt kein neues Binärrelease.
+
+**Aktuell zusammengeführte Quelle (neuester Stand):** [main-ZIP](https://github.com/shen61x/Hikmetgah-release/archive/refs/heads/main.zip). Linux zeigt vollständige oder teilweise GPU-Auslagerung mit exakten Layerzahlen (6/6, 3/6 oder CPU bei 0/6); bei nachgewiesener GPU-Aktivität ohne Layerzahl wird diese als unbekannt angezeigt. Der Mac zeigt CPU, GPU · Metal, bei teilweiser Auslagerung GPU + CPU mit Layerzahl, oder Unbekannt direkt neben dem Modellnamen, auch beim eingebauten Qwen4. Für den Folgepatch bestanden 2/2 gezielte Linux-Tests; die vollständige Linux-Suite wurde nicht erneut ausgeführt. Die Mac-Anzeige wurde auf dem M4 geprüft. [Linux-Folgeprüfung](TESTSTATUS-1.3.11-thinkpad.md) · [Mac-Tests](TESTSTATUS-1.3.11-mac.md).
 
 ## Linux installieren
 
-Das [Linux 1.3.11 Preview herunterladen](https://github.com/shen61x/Hikmetgah-release/archive/e5c36ba9cc78ddc1625790361fa19d71d48f8815.zip) entpacken. Falls die benötigten Systempakete installiert sind, einmal im entpackten Ordner ausführen:
+Entweder die [aktuell zusammengeführte Quelle (main-ZIP)](https://github.com/shen61x/Hikmetgah-release/archive/refs/heads/main.zip) oder den älteren [historischen Snapshot `e5c36ba` (festgelegtes ZIP)](https://github.com/shen61x/Hikmetgah-release/archive/e5c36ba9cc78ddc1625790361fa19d71d48f8815.zip) herunterladen und entpacken. Falls die benötigten Systempakete installiert sind, einmal im entpackten Ordner ausführen:
 
 ```bash
 bash install-linux.sh

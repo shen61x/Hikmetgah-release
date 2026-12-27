@@ -24,7 +24,7 @@ bash install-linux.sh --deps
 On Omarchy/CachyOS, the suggested packages include the distribution's Qt Multimedia FFmpeg backend. If the required packages are missing, use the displayed pacman command once before running the installer. Qt 6.8 or newer is required, together with a C++17 compiler, CMake, Ninja, Qt
 Multimedia and its QML/platform/image plugins. Debian 13 x86-64 is the reference
 test environment. Arch-family (Omarchy/CachyOS) package suggestions are provided,
-but the native installer has not yet been tested on those machines. The older
+and the 1.3.11 native installer plus 21/21 CTest regression tests passed on the owner’s Omarchy ThinkPad (Qt 6.12.1); a clean install on a second Arch-family machine and CachyOS remain unverified. The local startup changes passed all 22/22 CTest tests through `bash install-linux.sh --test` on Debian 13/Qt 6.8.2; the identical 22/22 tests passed on Omarchy and a real Vulkan completion using a temporary small reference model offloaded 6/6 layers to the Intel Panther Lake GPU. See TESTSTATUS-1.3.11-thinkpad.md. Full-size model performance remains unverified. The older
 private AppImage test does not certify this new distribution. Older Linux Mint
 releases may not provide Qt 6.8 in their standard package repositories.
 
@@ -45,14 +45,13 @@ AppImage file. The temporary compile output is removed automatically.
 
 ## Local inference engines
 
-The app can use an existing compatible local llama.cpp server. New users who
-need the CPU engine may explicitly fetch the official pinned package. The
+The app detects compatible existing llama.cpp engines in the native runtime directory, common user-local/system locations, or PATH. In the model menu select **llama.cpp engine**. If the engine is missing, the model switch opens this dialog; select an existing executable or explicitly download/install the verified CPU runtime without sudo. The older AppImage bundled its engine internally, which is not independently available to a native installation. Existing models/chats are not downloaded again. GPU engines can be selected manually. New users who need the CPU engine can also explicitly fetch the official pinned package. The
 commands below are optional and have separate downloads; nothing downloads
-by launching the native app. Do not select an engine if one is already installed
-and working.
+by launching the native app. Do not replace an already-working external runtime. To explicitly switch the managed CPU engine to Vulkan, first close Hikmetgâh and use the Vulkan command below.
 
 ```bash
-bash install-engines.sh llama
+bash install-engines.sh llama          # CPU only
+bash install-engines.sh llama-vulkan   # Vulkan + CPU backends; optional
 bash install-engines.sh whisper
 bash install-engines.sh upscale
 ```
@@ -67,7 +66,9 @@ release. Existing explicit runtime overrides remain supported, such as
 HIKMETGAH_LLAMA_SERVER, HIKMETGAH_WHISPER_CLI and HIKMETGAH_REALESRGAN_DIR.
 Use your distribution's `ffmpeg` for transcription audio conversion. GPU
 acceleration requires compatible hardware and drivers; CPU llama.cpp does not
-imply GPU acceleration.
+imply GPU acceleration. Both llama.cpp variants are the official b13547 Linux x86-64 packages. The Vulkan archive is `llama-b13547-bin-ubuntu-vulkan-x64.tar.gz` (SHA-256 `51ba3ee77cbdf977bb4a324a86338677bc3c2cf763b9e4ece8e36c541e62a818`). It includes `libggml-vulkan.so` and the CPU backends. With a compatible Vulkan loader/driver, llama.cpp may offload to GPU; otherwise the CPU backends remain available. On a managed CPU-to-Vulkan switch, the candidate is verified and its `--version` checked before replacing the old directory. The old CPU directory is retained under `.../llama/bin.cpu-backup.*`; it can be selected manually in **llama.cpp engine**, without deleting the Vulkan runtime. Existing external/manual engine selections are unchanged. No model is downloaded.
+
+When the selected llama-server advertises `--parallel` or `--cache-ram` in its help, startup applies `--parallel 1` and `--cache-ram 0` respectively. Unsupported flags are omitted. Startup stdout/stderr are written to `llama-server.log` in the same data directory as `workspace.json` (normally the app's XDG data folder), permission `0600`, reset at each start. The log shows startup diagnostics only; output after readiness is discarded so no chat-time output is saved. On startup failure, the last lines are shown and **Open log** opens the local file.
 
 In Chat, select **Image models** next to the language-model selector. The
 FLUX.2 Klein 4B Q4 bundle shows its installed state. Choose a destination

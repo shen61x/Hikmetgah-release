@@ -42,6 +42,63 @@ final class ProgressTracker: @unchecked Sendable {
             fatalError("Symlink accepted")
         } catch { assert(fm.fileExists(atPath:marker.path)) }
         print("PASS: Echtes direktes Löschen aller Modellteile; Fremddatei und Symlink-Ziel unverändert")
+        let prefs=UserDefaults.standard
+        let prior=prefs.object(forKey:Hub.downloadKey),priorHistory=prefs.object(forKey:Hub.historyKey)
+        defer { if let prior {prefs.set(prior,forKey:Hub.downloadKey)} else {prefs.removeObject(forKey:Hub.downloadKey)}; if let priorHistory {prefs.set(priorHistory,forKey:Hub.historyKey)} else {prefs.removeObject(forKey:Hub.historyKey)} }
+        let external=staging.appendingPathComponent("external")
+        try fm.createDirectory(at:external,withIntermediateDirectories:true)
+        try Hub.chooseDownloadRoot(external)
+        precondition(Hub.downloadRoot?.resolvingSymlinksInPath() == external.resolvingSymlinksInPath())
+        let externalFixture=external.appendingPathComponent(fixture.id.uuidString)
+        try fm.createDirectory(at:externalFixture,withIntermediateDirectories:true)
+        try JSONEncoder().encode(fixture).write(to:externalFixture.appendingPathComponent("model.json"))
+        try Data("GGUF".utf8).write(to:externalFixture.appendingPathComponent(fixture.firstFile))
+        let found=Hub.library().first(where:{$0.id == fixture.id})
+        precondition(found?.folder.resolvingSymlinksInPath() == externalFixture.resolvingSymlinksInPath())
+        prefs.removeObject(forKey:Hub.downloadKey)
+        precondition(Hub.downloadRoot == Hub.root && Hub.library().contains(where:{$0.id == fixture.id}))
+        try Hub.delete(found!)
+        precondition(!fm.fileExists(atPath:externalFixture.path))
+        print("PASS: persistent download folder, previous locations, scoped deletion")
+        let sixteenGiB:UInt64=16*1024*1024*1024
+        precondition(HubExecutionMode.initial(memoryBytes:sixteenGiB,anotherServer:true) == .cpu(.anotherServer))
+        precondition(HubExecutionMode.initial(memoryBytes:sixteenGiB,anotherServer:false) == .gpu)
+        precondition(HubExecutionMode.initial(memoryBytes:sixteenGiB*2,anotherServer:true) == .gpu)
+        precondition(HubExecutionMode.gpu.extraArguments == ["-ngl","99","--flash-attn","on"])
+        precondition(HubExecutionMode.cpu(.gpuStartFailed).extraArguments.prefix(2) == ["-ngl","0"])
+        for lang in [HikLanguage.english,.turkish,.german] {
+            precondition(!L10n.text("Auf GPU neu starten",language:lang).isEmpty)
+            if lang != .german {precondition(L10n.text("Auf GPU neu starten",language:lang) != "Auf GPU neu starten")}
+        }
+        print("PASS: CPU fallback causes, GPU retry policy, CPU/GPU arguments and translations")
+        precondition(MacDeviceEvidence.classify("using device MTL0; offloaded 6/6 layers to GPU") == .metal)
+        precondition(MacDeviceEvidence.classify("using device MTL0") == .unknown)
+        precondition(MacDeviceEvidence.classify("offloaded 0/6 layers to GPU; MTL0") == .cpu)
+        precondition(MacDeviceEvidence.classify("offloaded 2/6 layers to GPU") == .hybrid(2,6))
+        precondition(MacDeviceEvidence.classify("offloaded 6/6 layers to GPU") == .gpu)
+        precondition(MacDeviceEvidence.classify("MTL0; offloaded 3/6 layers to GPU\noffloaded 99/6 layers to GPU") == .hybrid(3,6))
+        for bad in ["7/6 layers to GPU","0/0 layers to GPU","999999999999999999999/6 layers to GPU","1/6 layers to GPUish","1/6 layers to CPU"] {precondition(MacDeviceEvidence.classify("MTL0 offloaded "+bad) == .unknown)}
+        precondition(MacDeviceEvidence.hybrid(3,6).compactLabel == "GPU + CPU · 3/6" && !MacDeviceEvidence.hybrid(3,6).isGPU && MacDeviceEvidence.hybrid(3,6).usesCPU)
+        let sizes="file size   = 2.35 MiB (32.00 BPW)\nn_embd                = 64\nn_vocab               = 312\n",full="MTL0\noffloaded 6/6 layers to GPU\n"
+        precondition(MacDeviceEvidence.classify("tensor overrides to CPU are used with mmap enabled\n"+full) == .hybrid(6,6))
+        precondition(MacDeviceEvidence.classify(sizes+full+"load_tensors: CPU model buffer size = 1.95 MiB") == .hybrid(6,6))
+        precondition(MacDeviceEvidence.classify(sizes+full+"load_tensors: CPU_Mapped model buffer size = 0.08 MiB") == .metal)
+        precondition(MacDeviceEvidence.hybrid(6,6).label != MacDeviceEvidence.hybrid(3,6).label && !MacDeviceEvidence.hybrid(6,6).isGPU)
+        let split=StartupBackendCapture();for part in ["MTL0; offloa","ded 3/","6 layers to GPU"] {split.append(Data(part.utf8))}
+        precondition(split.finish() == .hybrid(3,6))
+        let long=StartupBackendCapture();long.append(Data("MTL0; offloaded 6/6 layers to GPU\n".utf8))
+        for _ in 0..<40 {long.append(Data(repeating:120,count:65536))}
+        precondition(long.finish() == .metal)
+        precondition(MacDeviceEvidence.classify("",forcedCPU:true) == .cpu)
+        precondition(MacDeviceEvidence.cpuRequested(["-ngl","99","-ngl","0"]))
+        precondition(!MacDeviceEvidence.cpuRequested(["-ngl","99"]))
+        let evidence=StartupBackendCapture();evidence.append(Data("MTL0; offloaded 6/6 layers to GPU".utf8))
+        precondition(evidence.finish() == .metal);evidence.append(Data("PRIVATE_CHAT_SENTINEL".utf8));precondition(evidence.snapshot().isEmpty)
+        precondition(MacDeviceEvidence.metal.compactLabel == "GPU · Metal")
+        precondition(MacDeviceEvidence.cpu.compactLabel == "CPU")
+        precondition(MacDeviceEvidence.unknown.compactLabel == MacDeviceEvidence.external.compactLabel)
+        precondition(!MacDeviceEvidence.unknown.compactLabel.isEmpty)
+        print("PASS: Metal/CPU/unknown evidence, no post-ready capture")
         let sixteen = RAMProfile(bytes:16 * 1024 * 1024 * 1024)
         let thirtyTwo = RAMProfile(bytes:32 * 1024 * 1024 * 1024)
         assert(sixteen.fit(2_900_000_000) == .light)

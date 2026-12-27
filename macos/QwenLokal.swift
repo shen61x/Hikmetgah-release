@@ -198,6 +198,8 @@ import UniformTypeIdentifiers
     }
 
     @Published var server = "Wird geprüft"
+    @Published private(set) var executionMode: HubExecutionMode?
+    @Published private(set) var deviceEvidence:MacDeviceEvidence = .unknown
     @Published var online = false { didSet { if online && !oldValue { lastUse = .now; lastRelease = "" } } }
     @Published var chosen: SavedGGUF?
     @Published var showingModels = false
@@ -252,15 +254,20 @@ import UniformTypeIdentifiers
         else { live = await LocalQwen.ready(endpoint) }
         guard expectedArea == area, expected?.id == chosen?.id, !engineBusy else { return }
         online = live
+        executionMode = live ? expected.flatMap { HubEngine.shared.executionMode($0) } : nil
+        deviceEvidence = live ? (expected.map {HubEngine.shared.deviceEvidence($0)} ?? LocalQwen.defaultDevice) : .unknown
         server = online ? "Lokal verbunden" : "Nicht geladen"
     }
-    func start() async {
+    func start(retryGPU:Bool = false) async {
         guard !engineBusy else { return }
+        if retryGPU { guard active == nil, chosen != nil, online, executionMode?.isCPU == true else { return } }
+        executionMode = nil
+        deviceEvidence = .unknown
         starting = true
         server = "Modell lädt …"
         error = nil
         do {
-            if let chosen { try await HubEngine.shared.start(chosen,contextTokens:contextTokens) }
+            if let chosen { try await HubEngine.shared.start(chosen,contextTokens:contextTokens,retryGPU:retryGPU) }
             else { HubEngine.shared.stop(); try await LocalQwen.start(contextTokens:contextTokens) }
         }
         catch { self.error = error.localizedDescription }
@@ -472,6 +479,19 @@ struct ChatWindow: View {
     @ObservedObject var model: ChatModel
     @AppStorage(HikLanguage.key) private var interfaceLanguage: HikLanguage = .system
     @AppStorage("hikmetgah.sidebarVisible") private var sidebarVisible = true
+    private final class ResponsiveLayout: ObservableObject {
+        @Published var compactSidebar=false
+        @Published var compact=false
+        @Published var showImageModels=false
+        @Published var showRuntime=false
+        @Published var runtimeNotice=""
+    }
+    @StateObject private var layout = ResponsiveLayout()
+    private var compact: Bool { layout.compact }
+    private var railVisible: Bool { compact ? layout.compactSidebar : sidebarVisible }
+    private func toggleRail() {
+        if compact { layout.compactSidebar.toggle() } else { sidebarVisible.toggle() }
+    }
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @FocusState private var composerFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -480,11 +500,120 @@ struct ChatWindow: View {
         reduceMotion ? .identity : .asymmetric(insertion:.offset(x:8).combined(with:.opacity),removal:.opacity)
     }
     private var accent: Color { HikTheme.accent(model.area) }
-    var body: some View {
-        HSplitView {
-            if sidebarVisible {
-                sidebar
+    private var responsiveContent: some View {
+        GeometryReader { geo in
+            ZStack(alignment:.leading) {
+                HStack(spacing:0) {
+                    if !compact && sidebarVisible { sidebar }
+                    VStack(spacing:0) {
+                        compactNavigation
+                        content
+                    }.frame(maxWidth:.infinity,maxHeight:.infinity)
+                }
+                if compact && layout.compactSidebar {
+                    Color.black.opacity(0.35).onTapGesture { layout.compactSidebar = false }
+                    sidebar.shadow(radius:12).transition(.move(edge:.leading))
+                }
             }
+            .onAppear { layout.compact = geo.size.width < 870 }
+            .onChange(of:geo.size.width) { _,width in
+                let next = width < 870
+                if next != compact { layout.compact = next; layout.compactSidebar = false }
+            }
+        }
+    }
+    var body: some View {
+        responsiveContent
+        .background {
+            NeuralBackdrop(tint:accent,reading:!(model.selected?.turns.isEmpty ?? true)).ignoresSafeArea()
+        }
+        .background { GlassWindowAppearance(opaque:true).allowsHitTesting(false) }
+        .toolbar {
+            ToolbarItem(placement:.navigation) {
+                Button { withAnimation(areaMotion) { toggleRail() } } label: { Image(systemName:"sidebar.left") }
+                    .help(railVisible ? T("Seitenleiste ausblenden") : T("Seitenleiste einblenden"))
+                    .accessibilityLabel(railVisible ? T("Seitenleiste ausblenden") : T("Seitenleiste einblenden"))
+                    .keyboardShortcut("s",modifiers:[.command,.control])
+            }
+        }
+        .toolbarBackground(HikTheme.ink,for:.windowToolbar)
+        .toolbarBackground(.visible,for:.windowToolbar)
+        .id(interfaceLanguage)
+        .environment(\.locale,interfaceLanguage.locale)
+        .navigationTitle("Hikmetgâh")
+        .frame(minWidth:420,minHeight:470)
+        .tint(accent)
+        .preferredColorScheme(.dark)
+        .alert(T("Unterhaltung löschen?"),isPresented:Binding(get:{ model.chatToDelete != nil },set:{ if !$0 { model.chatToDelete = nil } }),presenting:model.chatToDelete) { chat in
+            Button(T("Löschen"),role:.destructive) { model.deleteChat(chat) }
+            Button(T("Abbrechen"),role:.cancel) {}
+        } message: { chat in
+            Text(T("„%@“ wird aus dem Verlauf gelöscht. Das lässt sich nicht rückgängig machen.",chat.title))
+        }
+        .fileImporter(isPresented:$model.showingFiles,allowedContentTypes:[.data],allowsMultipleSelection:true,onCompletion:model.importFiles)
+        .sheet(isPresented:$model.showingModels) {
+            ModelPanel(hub:model.hub,selected:model.chosen?.id,canSwitch:model.active == nil && !model.engineBusy,use:model.use,remove:{ item in Task { await model.deleteModel(item) } },close:{ model.showingModels = false })
+                .presentationBackground(.ultraThinMaterial)
+        }
+         .sheet(isPresented:$layout.showImageModels) { imageModelPanel }
+        .sheet(isPresented:$layout.showRuntime) {
+            VStack(alignment:.leading,spacing:14) {
+                Text("llama.cpp Engine").font(.title2.bold())
+                Text(layout.runtimeNotice).font(.caption).textSelection(.enabled)
+                Text(T("Die mitgelieferte Metal-Engine bleibt Standard. Eine andere Engine wird nur nach Auswahl verwendet.")).font(.caption)
+                HStack {
+                    Button(T("Engine auswählen …")) {
+                        let panel=NSOpenPanel(); panel.canChooseDirectories=false; panel.canChooseFiles=true; panel.allowsMultipleSelection=false
+                        if panel.runModal() == .OK, let url=panel.url {
+                            if url.lastPathComponent == "llama-server" && FileManager.default.isExecutableFile(atPath:url.path) { UserDefaults.standard.set(url.path,forKey:LlamaRuntime.preferenceKey); layout.runtimeNotice=url.path }
+                            else { layout.runtimeNotice=T("Bitte eine ausführbare llama-server-Datei auswählen.") }
+                        }
+                    }.disabled(model.online || model.engineBusy)
+                    Button(T("Standard")) { UserDefaults.standard.removeObject(forKey:LlamaRuntime.preferenceKey); layout.runtimeNotice=(try? LlamaRuntime.serverURL().path) ?? T("Keine ausführbare Engine gefunden") }.disabled(model.online || model.engineBusy)
+                    Spacer(); Button(T("Fertig")) { layout.showRuntime=false }
+                }
+            }.padding(24).frame(minWidth:400,idealWidth:520)
+        }
+        .task {
+            while !Task.isCancelled {
+                await model.check()
+                if !Task.isCancelled { await model.manageMemory() }
+                try? await Task.sleep(for: .seconds(5))
+            }
+        }
+    }
+    private var compactNavigation: some View {
+        HStack(spacing:5) {
+            ForEach(ChatArea.allCases) { area in
+                Button { if comfy.selected { comfy.stop() }; comfy.selected = false; video.selected = false; images.selected = false; audio.selected = false; model.switchArea(area); layout.compactSidebar = false } label: {
+                    Label(area.title,systemImage:HikTheme.symbol(area)).font(.system(size:12,weight:.medium)).padding(.horizontal,9).padding(.vertical,6)
+                        .background(!showMedia && model.area == area ? HikTheme.soft : .clear,in:Capsule())
+                }.buttonStyle(.plain).accessibilityAddTraits(!showMedia && model.area == area ? .isSelected : [])
+            }
+            Button { if comfy.selected { comfy.stop() }; comfy.selected = false; video.selected = false; images.selected = false; audio.selected = true; layout.compactSidebar = false } label: {
+                Label(T("Audio"),systemImage:"waveform").font(.system(size:12,weight:.medium)).padding(.horizontal,9).padding(.vertical,6)
+                    .background(showAudio ? HikTheme.soft : .clear,in:Capsule())
+            }.buttonStyle(.plain).accessibilityAddTraits(showAudio ? .isSelected : [])
+            Spacer(minLength:0)
+            Button { layout.showImageModels = true } label: { Image(systemName:"photo.on.rectangle.angled") }.buttonStyle(.borderless).help(T("Bildmodelle")).accessibilityLabel(T("Bildmodelle"))
+        }.padding(.horizontal,12).padding(.vertical,6)
+        .disabled(model.active != nil || model.engineBusy || images.generating || images.exportingPrint || audio.busy || video.busy || comfy.busy)
+    }
+    private var imageModelPanel: some View {
+        VStack(alignment:.leading,spacing:14) {
+            HStack { Text(T("Bildmodelle")).font(.title2.bold()); Spacer(); Button(T("Fertig")) { layout.showImageModels = false } }
+            Label(T(comfy.installed ? "ComfyUI installiert" : "ComfyUI fehlt"),systemImage:comfy.installed ? "checkmark.circle" : "exclamationmark.triangle")
+            Label(T(comfy.fluxReady ? "FLUX.2 Klein 4B Q4 bereit" : "FLUX.2 Klein 4B Q4 fehlt"),systemImage:comfy.fluxReady ? "checkmark.circle" : "exclamationmark.triangle")
+            Text(ComfyStudioModel.root.appendingPathComponent("engine/models").path).font(.caption).textSelection(.enabled)
+            Button(T("Modellordner öffnen")) { comfy.openModels() }.disabled(!comfy.installed)
+            if !comfy.installed || !comfy.fluxReady {
+                Text(T("Die optionale Einrichtung lädt die Bildmodelle erst nach deinem ausdrücklichen Start herunter.")).font(.caption)
+                Link(T("Installationsanleitung"),destination:URL(string:"https://github.com/shen61x/Hikmetgah-release/blob/main/macos/README-MAC-INSTALL.md")!)
+            }
+            Button(T("ComfyUI öffnen")) { layout.showImageModels = false; audio.selected=false; images.selected=false; video.selected=false; comfy.selected=true; layout.compactSidebar=false }
+        }.padding(24).frame(minWidth:380,idealWidth:480)
+    }
+    @ViewBuilder private var content: some View {
             if comfy.selected {
                 ComfyStudio(studio:comfy) {
                     try await HubEngine.shared.stopAndWait()
@@ -512,48 +641,6 @@ struct ChatWindow: View {
             } else {
                 workspace
             }
-        }
-        .background {
-            NeuralBackdrop(tint:accent,reading:!(model.selected?.turns.isEmpty ?? true)).ignoresSafeArea()
-        }
-        .background { GlassWindowAppearance(opaque:true).allowsHitTesting(false) }
-        .toolbar {
-            ToolbarItem(placement:.navigation) {
-                Button {
-                    if let areaMotion { withAnimation(areaMotion) { sidebarVisible.toggle() } }
-                    else { sidebarVisible.toggle() }
-                } label: { Image(systemName:"sidebar.left") }
-                    .help(sidebarVisible ? T("Seitenleiste ausblenden") : T("Seitenleiste einblenden"))
-                    .accessibilityLabel(sidebarVisible ? T("Seitenleiste ausblenden") : T("Seitenleiste einblenden"))
-                    .keyboardShortcut("s",modifiers:[.command,.control])
-            }
-        }
-        .toolbarBackground(HikTheme.ink,for:.windowToolbar)
-        .toolbarBackground(.visible,for:.windowToolbar)
-        .id(interfaceLanguage)
-        .environment(\.locale,interfaceLanguage.locale)
-        .navigationTitle("Hikmetgâh")
-        .frame(minWidth: 720, minHeight: 470)
-        .tint(accent)
-        .preferredColorScheme(.dark)
-        .alert(T("Unterhaltung löschen?"),isPresented:Binding(get:{ model.chatToDelete != nil },set:{ if !$0 { model.chatToDelete = nil } }),presenting:model.chatToDelete) { chat in
-            Button(T("Löschen"),role:.destructive) { model.deleteChat(chat) }
-            Button(T("Abbrechen"),role:.cancel) {}
-        } message: { chat in
-            Text(T("„%@“ wird aus dem Verlauf gelöscht. Das lässt sich nicht rückgängig machen.",chat.title))
-        }
-        .fileImporter(isPresented:$model.showingFiles,allowedContentTypes:[.data],allowsMultipleSelection:true,onCompletion:model.importFiles)
-        .sheet(isPresented:$model.showingModels) {
-            ModelPanel(hub:model.hub,selected:model.chosen?.id,canSwitch:model.active == nil && !model.engineBusy,use:model.use,remove:{ item in Task { await model.deleteModel(item) } },close:{ model.showingModels = false })
-                .presentationBackground(.ultraThinMaterial)
-        }
-        .task {
-            while !Task.isCancelled {
-                await model.check()
-                if !Task.isCancelled { await model.manageMemory() }
-                try? await Task.sleep(for: .seconds(5))
-            }
-        }
     }
     private var sidebar: some View {
             VStack(alignment: .leading, spacing: 15) {
@@ -564,6 +651,7 @@ struct ChatWindow: View {
                         Text(T("LOKALER ARBEITSPLATZ")).font(.system(size:8,weight:.medium)).tracking(1).foregroundStyle(HikTheme.muted)
                     }
                     Spacer(minLength:0)
+                    if compact { Button { layout.compactSidebar = false } label: { Image(systemName:"chevron.left") }.buttonStyle(.borderless).accessibilityLabel(T("Seitenleiste schließen")) }
                     Menu {
                         ForEach(HikLanguage.allCases) { option in
                             Button { interfaceLanguage = option } label: {
@@ -588,44 +676,9 @@ struct ChatWindow: View {
                         .contentShape(Rectangle())
                 }.buttonStyle(.plain).keyboardShortcut("n")
                 }
-                VStack(alignment:.leading,spacing:3) {
-                    Text(T("Arbeitsbereich")).font(.system(size:11,weight:.medium)).foregroundStyle(HikTheme.muted)
-                        .padding(.horizontal,8).padding(.bottom,4)
-                    ForEach(ChatArea.allCases) { area in
-                        Button { if comfy.selected { comfy.stop() }; comfy.selected = false; video.selected = false; images.selected = false; audio.selected = false; model.switchArea(area) } label: {
-                            Label(area.title,systemImage:HikTheme.symbol(area))
-                                .font(.system(size:12,weight:!showMedia && model.area == area ? .semibold : .regular)).lineLimit(1)
-                                .frame(maxWidth:.infinity,alignment:.leading)
-                                .padding(.horizontal,9).padding(.vertical,8)
-                                .foregroundStyle(!showMedia && model.area == area ? HikTheme.accent(area) : HikTheme.text)
-                                .background(!showMedia && model.area == area ? HikTheme.ink : .clear,in:RoundedRectangle(cornerRadius:11))
-                                .contentShape(Rectangle())
-                        }.buttonStyle(.plain)
-                         .accessibilityAddTraits(!showMedia && model.area == area ? .isSelected : [])
-                    }
-
-                    Button { if comfy.selected { comfy.stop() }; comfy.selected = false; video.selected = false; images.selected = false; audio.selected = true } label: {
-                        Label(T("Audio"),systemImage:"waveform")
-                            .font(.system(size:12,weight:showAudio ? .semibold : .regular)).lineLimit(1)
-                            .frame(maxWidth:.infinity,alignment:.leading)
-                            .padding(.horizontal,9).padding(.vertical,8)
-                            .foregroundStyle(showAudio ? HikTheme.mint : HikTheme.text)
-                            .background(showAudio ? HikTheme.ink : .clear,in:RoundedRectangle(cornerRadius:11))
-                            .contentShape(Rectangle())
-                    }.buttonStyle(.plain).accessibilityAddTraits(showAudio ? .isSelected : [])
-
-                    Button { video.selected = false; audio.selected = false; images.selected = false; comfy.selected = true } label: {
-                        Label("ComfyUI",systemImage:"point.3.connected.trianglepath.dotted")
-                            .font(.system(size:12,weight:comfy.selected ? .semibold : .regular)).lineLimit(1)
-                            .frame(maxWidth:.infinity,alignment:.leading)
-                            .padding(.horizontal,9).padding(.vertical,8)
-                            .foregroundStyle(comfy.selected ? HikTheme.mint : HikTheme.text)
-                            .background(comfy.selected ? HikTheme.ink : .clear,in:RoundedRectangle(cornerRadius:11))
-                            .contentShape(Rectangle())
-                    }.buttonStyle(.plain).accessibilityAddTraits(comfy.selected ? .isSelected : [])
-
-                }.disabled(model.active != nil || model.engineBusy || images.generating || images.exportingPrint || audio.busy || video.busy || comfy.busy)
-                 .animation(areaMotion,value:model.area)
+                Button { video.selected = false; audio.selected = false; images.selected = false; comfy.selected = true; layout.compactSidebar = false } label: {
+                    Label("ComfyUI",systemImage:"point.3.connected.trianglepath.dotted").font(.system(size:12,weight:.medium))
+                }.buttonStyle(.borderless).disabled(model.active != nil || model.engineBusy || audio.busy || comfy.busy)
                 Rectangle().fill(HikTheme.edge).frame(height:1)
                 if showMedia { Spacer(minLength:0) } else {
                 HStack {
@@ -651,7 +704,7 @@ struct ChatWindow: View {
                 List {
                     ForEach(results) { chat in
                         let selected = model.selection == chat.id
-                        Button { model.selection = chat.id } label: {
+                        Button { model.selection = chat.id; layout.compactSidebar = false } label: {
                             let draft = model.draftText(chat.id)
                             Label(chat.turns.isEmpty ? (draft.isEmpty ? T("Neuer Chat") : String(draft.prefix(55))) : chat.title,
                                   systemImage:!draft.isEmpty ? "pencil" : model.isCoding ? "chevron.left.forwardslash.chevron.right" : "bubble.left")
@@ -687,6 +740,15 @@ struct ChatWindow: View {
                         LinearGradient(colors:[.white.opacity(0.052),.clear],startPoint:.top,endPoint:.bottom)
                     }
                 Rectangle().fill(HikTheme.edge).frame(height:1).padding(.horizontal,25)
+                if model.online, !model.engineBusy, case .cpu(let reason) = model.executionMode {
+                    VStack(alignment:.leading,spacing:6) {
+                        Label(reason.message,systemImage:"exclamationmark.triangle").font(.caption.weight(.medium)).fixedSize(horizontal:false,vertical:true)
+                        Button(T("Auf GPU neu starten")) { Task { await model.start(retryGPU:true) } }
+                            .buttonStyle(.bordered).disabled(model.active != nil || model.engineBusy)
+                            .help(T("Andere llama-server-Prozesse werden nicht beendet. Bei einem Konflikt bleibt der CPU-Modus aktiv."))
+                    }.foregroundStyle(.orange).frame(maxWidth:.infinity,alignment:.leading).padding(10)
+                        .background(.orange.opacity(0.08),in:RoundedRectangle(cornerRadius:10)).padding(.horizontal,compact ? 12 : 22)
+                }
                 if let error = model.error {
                     HStack(alignment:.top) {
                         Label(error,systemImage:"exclamationmark.triangle").font(.callout)
@@ -718,14 +780,15 @@ struct ChatWindow: View {
                         .allowsHitTesting(false)
                 }
             }
-            .frame(minWidth:480,maxWidth:.infinity,maxHeight:.infinity)
+            .frame(minWidth:0,maxWidth:.infinity,maxHeight:.infinity)
     }
     private func seedPrompt(_ prompt: String) {
         if model.input.isEmpty { model.input = prompt }
         composerFocused = true
     }
+    private var displayedDevice: MacDeviceEvidence { model.online && !model.engineBusy ? model.deviceEvidence : .unknown }
     private var header: some View {
-        HStack(spacing:8) {
+        HStack(spacing:compact ? 5 : 8) {
             Menu {
                 Button { model.use(nil) } label: {
                     if model.chosen == nil { Label("Qwen4 · 35B-A3B",systemImage:"checkmark") }
@@ -738,6 +801,7 @@ struct ChatWindow: View {
                     }
                 }
                 Divider()
+                Button(T("llama.cpp Engine …")) { layout.runtimeNotice = (try? LlamaRuntime.serverURL().path) ?? T("Keine ausführbare Engine gefunden"); layout.showRuntime = true }
                 Button(T("Modelle entdecken"),systemImage:"square.stack.3d.up") { model.showingModels = true }
             } label: {
                 Label(model.displayModel,systemImage:"cpu").font(.system(size:12,weight:.medium)).lineLimit(1)
@@ -749,13 +813,18 @@ struct ChatWindow: View {
              .help(T("Modell wählen"))
              .disabled(model.engineBusy || model.active != nil)
              .layoutPriority(1)
-            Spacer(minLength:5)
+            Text(displayedDevice.compactLabel)
+                .font(.system(size:11,weight:.semibold)).lineLimit(1).fixedSize()
+                .foregroundStyle(displayedDevice.isGPU ? HikTheme.mint : displayedDevice.usesCPU ? .orange : HikTheme.muted)
+                .accessibilityLabel(displayedDevice.compactLabel).help(displayedDevice.label)
+                .layoutPriority(2)
+            Spacer(minLength:compact ? 0 : 5)
             Button { hardwarePopover.visible.toggle() } label: {
                 Image(systemName:"gauge.with.dots.needle.67percent").foregroundStyle(HikTheme.cyan)
             }.buttonStyle(.borderless)
                 .help(T("Hardware-Monitor")).accessibilityLabel(T("Hardware-Monitor"))
                 .popover(isPresented:$hardwarePopover.visible,arrowEdge:.bottom) { HardwareMonitor(model:model) }
-            if !sidebarVisible {
+            if !railVisible {
                 Image(systemName:model.online ? "circle.fill" : "circle")
                     .font(.system(size:8)).foregroundStyle(model.online ? HikTheme.cyan : HikTheme.muted)
                     .help(T(model.server)).accessibilityLabel(T(model.server))
@@ -784,8 +853,8 @@ struct ChatWindow: View {
                     .tint(accent).disabled(model.engineBusy || model.active != nil)
                     .accessibilityLabel(T(model.online ? "Modell stoppen" : "Modell starten"))
                     .help(model.online ? T("Lokalen Server beenden und Arbeitsspeicher freigeben") : T("Modell starten"))
-            }.padding(.horizontal,10).padding(.vertical,4)
-        }.padding(.horizontal,23).padding(.vertical,14)
+            }.padding(.horizontal,compact ? 4 : 10).padding(.vertical,4)
+        }.padding(.horizontal,compact ? 10 : 23).padding(.vertical,14)
     }
     private var inferenceSettings: some View {
         VStack(alignment:.leading,spacing:12) {
@@ -981,7 +1050,7 @@ struct ChatWindow: View {
             }.padding(.horizontal,5).padding(.top,3)
             HStack(spacing:9) {
                 Button { model.showingFiles = true } label: {
-                    Label(T("Anhängen"),systemImage:"paperclip").lineLimit(1)
+                    Label(T("Anhängen"),systemImage:"paperclip").labelStyle(.iconOnlyIfCompact(compact)).lineLimit(1)
                 }.buttonStyle(.borderless).accessibilityLabel(T("Datei anhängen"))
                  .help(T("Datei anhängen: Text, Code, PDF oder Bildtext."))
                   .disabled(model.importing || model.active != nil || model.imageMode)
@@ -990,13 +1059,13 @@ struct ChatWindow: View {
                         ForEach(ChatImageWorkflow.allCases) { mode in
                             Button {model.chooseWorkflow(mode)} label: {if model.imageWorkflow == mode {Label(mode.title,systemImage:"checkmark")} else {Text(mode.title)}}
                         }
-                    } label: {Label(model.imageMode ? model.resolvedWorkflow.title : "Bild-Workflow",systemImage:model.imageMode ? "photo.fill" : "photo").lineLimit(1).foregroundStyle(model.imageMode ? HikTheme.mint : HikTheme.muted)}
+                    } label: {Label(model.imageMode ? model.resolvedWorkflow.title : "Bild-Workflow",systemImage:model.imageMode ? "photo.fill" : "photo").labelStyle(.iconOnlyIfCompact(compact)).lineLimit(1).foregroundStyle(model.imageMode ? HikTheme.mint : HikTheme.muted)}
                     .menuStyle(.borderlessButton).accessibilityLabel("Bild-Workflow auswählen").disabled(model.active != nil || model.engineBusy || !model.filesForDraft.isEmpty)
                     Button {model.chooseImageReferences()} label: {Image(systemName:"photo.badge.plus")}.buttonStyle(.borderless).accessibilityLabel("Referenzbilder auswählen").help("Ein oder zwei visuelle Bilder lokal anhängen, ohne OCR.").disabled(model.active != nil || model.engineBusy || !model.filesForDraft.isEmpty || model.imageReferences.count >= 2)
                 }
                 Rectangle().fill(HikTheme.edge).frame(width:1,height:14).accessibilityHidden(true)
                 Button { model.showingInference = true } label: {
-                    Label(T("Einstellungen"),systemImage:"slider.horizontal.3").lineLimit(1)
+                    Label(T("Einstellungen"),systemImage:"slider.horizontal.3").labelStyle(.iconOnlyIfCompact(compact)).lineLimit(1)
                 }.buttonStyle(.borderless).accessibilityLabel(T("Modelleinstellungen"))
                  .help(T("Modelleinstellungen"))
                  .popover(isPresented:$model.showingInference,arrowEdge:.top) { inferenceSettings }
@@ -1009,7 +1078,7 @@ struct ChatWindow: View {
                             else { Text(mode.title) }
                         }
                     }
-                } label: { Label(model.reasoning.title,systemImage:"brain.head.profile").font(.caption.weight(.medium)) }
+                } label: { Label(model.reasoning.title,systemImage:"brain.head.profile").labelStyle(.iconOnlyIfCompact(compact)).font(.caption.weight(.medium)) }
                     .fixedSize().menuStyle(.borderlessButton)
                     .accessibilityLabel(T("Reasoning"))
                     .help(T("Denkmodus für neue Anfragen. Die Unterstützung hängt vom Modell ab."))
@@ -1031,6 +1100,15 @@ struct ChatWindow: View {
                 .allowsHitTesting(false)
         }
     }
+}
+private struct CompactLabelStyle: LabelStyle {
+    let compact: Bool
+    @ViewBuilder func makeBody(configuration:Configuration) -> some View {
+        if compact { configuration.icon } else { HStack(spacing:4) { configuration.icon; configuration.title } }
+    }
+}
+private extension LabelStyle where Self == CompactLabelStyle {
+    static func iconOnlyIfCompact(_ value:Bool) -> Self { .init(compact:value) }
 }
 @main struct QwenLokalApp: App {
     @StateObject private var model = ChatModel()

@@ -1,0 +1,78 @@
+name: Linux Qt 6 tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# Read-only token, no secrets, no artifacts, no releases.
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-qt6-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ctest:
+    name: Full CTest suite (Debian 13, Qt 6.8)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    container:
+      # debian:trixie-slim, the reference environment in README-NATIVE.md
+      image: debian@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
+      options: --init
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install build dependencies
+        run: |
+          set -euo pipefail
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            ca-certificates git build-essential cmake ninja-build util-linux \
+            qt6-base-dev qt6-declarative-dev qt6-multimedia-dev qt6-svg-dev \
+            qt6-svg-plugins qml6-module-qtquick qml6-module-qtquick-controls \
+            qml6-module-qtquick-layouts qml6-module-qtquick-dialogs \
+            qml6-module-qtquick-window qml6-module-qtqml-workerscript \
+            qml6-module-qt-labs-folderlistmodel qml6-module-qtmultimedia \
+            qml6-module-qtquick-templates ffmpeg fonts-dejavu-core
+
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build, test and install into an isolated prefix
+        run: |
+          set -euo pipefail
+          # The installer refuses root. An unprivileged user gets a copy of the
+          # source, empty XDG directories and none of the runner's environment.
+          useradd --create-home tester
+          work=/home/tester/ci
+          install -d -o tester -g tester -m 700 "$work" "$work"/{home,data,bin,config,cache,state,run}
+          cp -a . "$work/src"
+          chown -R tester:tester "$work/src"
+          cd "$work/src"
+          runuser -u tester -- env -i \
+            PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 HOME="$work/home" \
+            XDG_DATA_HOME="$work/data" XDG_BIN_HOME="$work/bin" \
+            XDG_CONFIG_HOME="$work/config" XDG_CACHE_HOME="$work/cache" \
+            XDG_STATE_HOME="$work/state" XDG_RUNTIME_DIR="$work/run" \
+            HIKMETGAH_BUILD_JOBS=4 \
+            bash install-linux.sh --test 2>&1 | tee "$work/test.log"
+          test -x "$work/data/hikmetgah-native/bin/hikmetgah"
+
+      - name: Require every registered test to have passed
+        run: |
+          set -euo pipefail
+          log=/home/tester/ci/test.log
+          expected=$(grep -c '^add_test(' linux/CMakeLists.txt)
+          # CTest reports success for skipped tests, e.g. when FFmpeg is missing.
+          if grep -E '\*\*\*(Skipped|Not Run)' "$log"; then
+            echo '::error::Skipped tests are not accepted.'; exit 1
+          fi
+          grep -Fx "100% tests passed, 0 tests failed out of $expected" "$log"

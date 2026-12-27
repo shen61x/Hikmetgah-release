@@ -1,5 +1,9 @@
 #include "desktop.h"
 #include "modelinfo.h"
+#include "runtimepath.h"
+#include "executionmode.h"
+#include <QDir>
+#include <sys/stat.h>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QGuiApplication>
@@ -38,9 +42,97 @@ static QByteArray sampleMtp(bool norm) {
 }
 int main(int argc, char **argv) {
     QGuiApplication app(argc, argv);
+    const QByteArray vkMaps = "libggml-cpu-x64.so\nlibggml-vulkan.so";
+    const QByteArray gpuInfo = "drm-driver:\txe\ndrm-resident-gtt:\t5570780 KiB\ndrm-cycles-ccs:\t12945887\n";
+    CHECK(ExecutionMode::classify(vkMaps,{gpuInfo},{}) == "gpu-active");
+    CHECK(ExecutionMode::classify({}, {gpuInfo}, {}) == "gpu-active");
+    CHECK(ExecutionMode::classify(vkMaps,{},"offloaded 6/6 layers to GPU") == "gpu-vulkan:6/6");
+    CHECK(ExecutionMode::classify(vkMaps,{},"offloaded 3/6 layers to GPU") == "hybrid:3/6");
+    CHECK(ExecutionMode::classify(vkMaps,{gpuInfo},"offloaded 0/6 layers to GPU") == "cpu");
+    CHECK(ExecutionMode::classify(vkMaps,{}, {}) == "unknown");
+    CHECK(ExecutionMode::classify(vkMaps,{"drm-driver:\txe\ndrm-resident-gtt:\t5 KiB\ndrm-cycles-ccs:\t0\n"}, {}) == "unknown");
+    CHECK(ExecutionMode::classify(vkMaps,{"drm-driver:\txe\ndrm-resident-gtt:\t0 KiB\ndrm-cycles-ccs:\t99\n"}, {}) == "unknown");
+    CHECK(ExecutionMode::classify(vkMaps,{"drm-resident-gtt:\t5 KiB\ndrm-cycles-ccs:\t99\n"}, {}) == "unknown");
+    CHECK(ExecutionMode::classify(vkMaps,{"drm-driver: xe\ndrm-resident-gtt: 5 KiB\n", "drm-driver: xe\ndrm-cycles-ccs: 99\n"}, {}) == "unknown");
+    CHECK(ExecutionMode::classify(vkMaps,{"drm-driver: xe\ndrm-resident-gtt: -1 KiB\ndrm-cycles-ccs: 99\n"}, {}) == "unknown");
+    CHECK(ExecutionMode::classify("libggml-cpu-x64.so",{}, {}) == "cpu");
+    CHECK(ExecutionMode::classify("",{}, {}) == "unknown");
+    CHECK(ExecutionMode::classify("libggml-base.so.0\nlibggml-blas.so\nlibggml-cpu.so.0",{}, {}) == "cpu");
+    for (const auto &backend : {"openvino", "webgpu", "rpc", "future"})
+        CHECK(ExecutionMode::classify(QByteArray("libggml-cpu-x64.so\nlibggml-") + backend + ".so",{}, {}) == "unknown");
+    CHECK(ExecutionMode::classify(vkMaps,{"drm-driver:\ti915\ndrm-resident-system0:\t5 KiB\ndrm-engine-render:\t99 ns\n"}, {}) == "gpu-active");
+    CHECK(ExecutionMode::classify(vkMaps,{"drm-driver:\ti915\ndrm-resident-local0:\t5 KiB\ndrm-engine-compute:\t99 ns\n"}, {}) == "gpu-active");
+    CHECK(ExecutionMode::classify(vkMaps,{"drm-driver:\txe\ndrm-resident-vram0:\t5 KiB\ndrm-cycles-ccs:\t99\n"}, {}) == "gpu-active");
+    CHECK(ExecutionMode::classify(vkMaps,{"drm-driver:\txe\ndrm-resident-system:\t5 KiB\ndrm-cycles-ccs:\t99\n"}, {}) == "unknown");
+    CHECK(ExecutionMode::classify("libggml-cuda.so",{},"offloaded 10/14 layers to GPU") == "hybrid:10/14");
+    CHECK(ExecutionMode::classify("libggml-cuda.so",{},"offloaded 14/14 layers to GPU") == "gpu-cuda:14/14");
+    CHECK(ExecutionMode::classify("libggml-hip.so",{},"offloaded 14/14 layers to GPU") == "gpu-rocm:14/14");
+    CHECK(ExecutionMode::classify("libggml-sycl.so",{},"offloaded 14/14 layers to GPU") == "gpu-sycl:14/14");
+    CHECK(ExecutionMode::classify("libggml-opencl.so",{},"offloaded 14/14 layers to GPU") == "gpu-opencl:14/14");
+    CHECK(ExecutionMode::classify({}, {}, "offloaded 2/2 layers to GPU") == "gpu:2/2");
+    CHECK(ExecutionMode::classify(vkMaps+"\nlibggml-cuda.so",{},"offloaded 2/2 layers to GPU") == "gpu:2/2");
+    for (const auto &invalid : {"offloaded 7/6 layers to GPU", "offloaded 0/0 layers to GPU", "offloaded -1/6 layers to GPU", "offloaded 999999999999999999999/6 layers to GPU", "offloaded 1/999999999999999999999 layers to GPU", "offloaded 1 layers to GPU", "offloaded 1/6 layers to GPUish", "offloaded 1/6 layers to CPU"}) {
+        CHECK(ExecutionMode::classify(vkMaps,{},invalid) == "unknown");
+        CHECK(ExecutionMode::classify(vkMaps,{gpuInfo},invalid) == "gpu-active");
+    }
+    CHECK(ExecutionMode::classify(vkMaps,{},"offloaded 3/6 layers to GPU\noffloaded 99/6 layers to GPU") == "hybrid:3/6");
+    CHECK(ExecutionMode::classify(vkMaps,{},"offloaded 3/6 layers to GPU\noffloaded 6/6 layers to GPU") == "gpu-vulkan:6/6");
+    ExecutionMode::StartupEvidence evidence;
+    evidence.append("startup: offloa");
+    CHECK(evidence.data().isEmpty());
+    evidence.append("ded 3/6 layers to GPU");
+    CHECK(evidence.data().isEmpty()); // wait for line boundary before interpreting GPU token
+    evidence.append("\n");
+    evidence.append(QByteArray(16000,'x'));
+    evidence.append("offloaded 1/2 layers to GPU\n"); // oversized truncated line must be ignored
+    evidence.append("offloaded 99/6 layers to GPU\n");
+    CHECK(ExecutionMode::classify(vkMaps,{},evidence.data()) == "hybrid:3/6");
+    evidence.append("offloaded 6/6 layers to GPU"); evidence.finish(); // final non-newline line
+    CHECK(ExecutionMode::classify(vkMaps,{},evidence.data()) == "gpu-vulkan:6/6");
+    evidence.reset();
+    CHECK(evidence.data().isEmpty());
+    evidence.append("offloaded 0/6 layers to GPU\n");
+    CHECK(ExecutionMode::classify(vkMaps,{gpuInfo},evidence.data()) == "cpu");
+    // Full layer count, but expert weights stay in system memory (llama.cpp b13547 output).
+    const QByteArray sizes = "print_info: file size   = 2.35 MiB (32.00 BPW)\nprint_info: n_embd                = 64\nprint_info: n_vocab               = 312\n";
+    const QByteArray full = "load_tensors: offloaded 6/6 layers to GPU\n";
+    CHECK(ExecutionMode::classify(vkMaps,{},"W llama_model_loader: tensor overrides to CPU are used with mmap enabled\n" + full) == "hybrid:6/6");
+    CHECK(ExecutionMode::classify(vkMaps,{},sizes + full + "load_tensors:          CPU model buffer size =     1.95 MiB\nload_tensors: Vulkan0 model buffer size = 0.40 MiB\n") == "hybrid:6/6");
+    CHECK(ExecutionMode::classify(vkMaps,{},sizes + full + "load_tensors:  Vulkan_Host model buffer size =     1.95 MiB\n") == "hybrid:6/6");
+    // Token embeddings alone stay in system memory in every full offload.
+    CHECK(ExecutionMode::classify(vkMaps,{},sizes + full + "load_tensors:   CPU_Mapped model buffer size =     0.08 MiB\nload_tensors: Vulkan0 model buffer size = 2.27 MiB\n") == "gpu-vulkan:6/6");
+    evidence.reset();
+    evidence.append(sizes + full + "load_tensors: CPU model buffer size = 1.95 MiB\n");
+    CHECK(ExecutionMode::classify(vkMaps,{},evidence.data()) == "hybrid:6/6");
+    evidence.reset(); evidence.append(full);
+    CHECK(ExecutionMode::classify(vkMaps,{},evidence.data()) == "gpu-vulkan:6/6"); // no stale override
+    ExecutionMode::StartupLogGate gate;
+    CHECK(gate.pass("load: ok\nsrv: mod").contains("load: ok") && !gate.sealed());
+    CHECK(!gate.pass("el loaded\nlast read: SECRET").contains("SECRET") && gate.sealed());
+    CHECK(gate.pass("SECRET").isEmpty());
+    gate.reset();
+    CHECK(gate.pass("next start\n").contains("next start"));
+
+
+
     QTemporaryDir tmp;
     CHECK(tmp.isValid());
     qputenv("HIKMETGAH_LINUX_DATA_DIR", tmp.path().toUtf8());
+    // Explicit env path, bundled, managed and finally host/PATH ordering.
+    const auto appDir = tmp.filePath("runtime/bin");
+    const auto bundled = RuntimePath::bundled(appDir);
+    const auto managed = RuntimePath::managed(tmp.filePath("data"));
+    CHECK(QDir().mkpath(QFileInfo(bundled).absolutePath()));
+    CHECK(QDir().mkpath(QFileInfo(managed).absolutePath()));
+    for (const auto &path : {bundled, managed}) {
+        QFile f(path); CHECK(f.open(QIODevice::WriteOnly)); CHECK(f.write("test") == 4);
+        CHECK(f.setPermissions(QFileDevice::ReadOwner|QFileDevice::WriteOwner|QFileDevice::ExeOwner));
+    }
+    CHECK(RuntimePath::select("/explicit/llama-server", appDir, tmp.filePath("data"), tmp.path()) == "/explicit/llama-server");
+    CHECK(RuntimePath::select({}, appDir, tmp.filePath("data"), tmp.path()) == bundled);
+    CHECK(QFile::remove(bundled));
+    CHECK(RuntimePath::select({}, appDir, tmp.filePath("data"), tmp.path()) == managed);
+    CHECK(QFile::remove(managed));
     for (const auto &name : {"Ein Beispiel.txt", "Zweite Datei.txt", "Nicht senden.txt"}) {
         QFile f(tmp.filePath(name));
         CHECK(f.open(QIODevice::WriteOnly));
@@ -272,11 +364,24 @@ int main(int argc, char **argv) {
         auto port = reserve.serverPort();
         reserve.close();
         qputenv("HIKMETGAH_LLAMA_SERVER", app.arguments().at(1).toUtf8());
+        CHECK(!saved.runtimePath().isEmpty() && saved.runtimeConfigError().isEmpty());
+        // An invalid explicit engine must be reported, never silently replaced.
+        qputenv("HIKMETGAH_LLAMA_SERVER", tmp.filePath("missing/llama-server").toUtf8());
+        CHECK(saved.runtimePath().isEmpty() && saved.runtimeConfigError() == tmp.filePath("missing/llama-server"));
+        qputenv("HIKMETGAH_LLAMA_SERVER", app.arguments().at(1).toUtf8());
         saved.setPort(port);
         saved.setDraft("Entwurf bleibt");
         saved.useModel(QUrl::fromLocalFile(first));
         CHECK(spin([&] { return saved.ready() && saved.ownsServer(); }));
         CHECK(saved.modelPath() == first && !saved.mtpActive());
+        CHECK(saved.executionMode() == "hybrid:3/6");
+        const auto logPath = tmp.filePath("llama-server.log");
+        auto readLog = [&] { QFile f(logPath); if (!f.open(QIODevice::ReadOnly)) return QByteArray{}; return f.readAll(); };
+        CHECK(saved.serverLogAvailable());
+        struct stat st{}; CHECK(stat(QFile::encodeName(logPath).constData(), &st) == 0 && (st.st_mode & 0777) == 0600);
+        CHECK(readLog().contains("Fixture startup stdout") && readLog().contains("Fixture startup stderr"));
+        CHECK(readLog().contains("model loaded") && !readLog().contains("EARLY_CLIENT_SENTINEL"));
+        CHECK(!saved.serverErrorDetails().contains("EARLY_CLIENT_SENTINEL"));
         saved.useModel(QUrl::fromLocalFile(second));
         CHECK(saved.modelTransition());
         CHECK(spin([&] { return saved.ready() && saved.ownsServer() && saved.modelPath() == second; }));
@@ -284,6 +389,8 @@ int main(int argc, char **argv) {
         QElapsedTimer settle; settle.start();
         while (settle.elapsed() < 850) { QCoreApplication::processEvents(); QThread::msleep(5); }
         CHECK(saved.ownsServer() && saved.ready() && saved.draft() == "Entwurf bleibt");
+        CHECK(saved.executionMode() == "unknown"); // no stale count after next owned start
+        CHECK(!readLog().contains("PRIVATE_CHAT_SENTINEL"));
         CHECK(saved.turns().size() == 10 && server.isListening());
         saved.useModel(QUrl::fromLocalFile(verified));
         CHECK(spin([&] {return saved.ownsServer() && saved.ready() && saved.modelPath() == verified;}));
@@ -293,6 +400,34 @@ int main(int argc, char **argv) {
         CHECK(!saved.mtpActive());
         saved.stopServer();
         CHECK(spin([&] {return !saved.ownsServer() && !saved.ready();}));
+        // Both normal and MTP models must probe options; old/partial engines must not receive unsupported flags.
+        for (const auto &mode : {"partial", "none", "failed-help"}) {
+            qputenv("HIKMETGAH_FIXTURE_OPTIONS", mode);
+            saved.useModel(QUrl::fromLocalFile(first));
+            CHECK(spin([&] {return saved.ownsServer() && saved.ready();}));
+            CHECK(saved.executionMode() == "unknown"); // like the real engine: no count at default verbosity
+            CHECK(readLog().contains("optional start flags omitted") == (QByteArray(mode) == "failed-help"));
+            saved.stopServer();
+            CHECK(spin([&] {return !saved.ownsServer() && !saved.ready();}));
+        }
+        qunsetenv("HIKMETGAH_FIXTURE_OPTIONS");
+        const auto failed = tmp.filePath("fail-start.gguf");
+        {QFile f(failed); CHECK(f.open(QIODevice::WriteOnly)); CHECK(f.write("GGUFfixture") == 11);}
+        {QFile f(logPath); CHECK(f.open(QIODevice::Append)); f.write("STALE LOG\n");}
+        saved.useModel(QUrl::fromLocalFile(failed));
+        CHECK(spin([&] {return !saved.ownsServer() && saved.status()=="serverError";}));
+        CHECK(saved.serverLogAvailable() && saved.serverErrorDetails().contains("Fixture failure reason"));
+        CHECK(!saved.serverErrorDetails().contains("Diagnostic line 0"));
+        CHECK(readLog().contains("Diagnostic line 0") && !readLog().contains("STALE LOG"));
+        // A log symlink must not truncate an unrelated file.
+        CHECK(QFile::remove(logPath));
+        const auto sentinel = tmp.filePath("not-a-log.txt");
+        {QFile f(sentinel); CHECK(f.open(QIODevice::WriteOnly)); CHECK(f.write("KEEP") == 4);}
+        CHECK(QFile::link(sentinel, logPath));
+        saved.useModel(QUrl::fromLocalFile(second));
+        CHECK(spin([&] {return !saved.ownsServer() && saved.status()=="serverError";}));
+        {QFile f(sentinel);CHECK(f.open(QIODevice::ReadOnly));CHECK(f.readAll()=="KEEP");}
+        CHECK(!saved.serverLogAvailable());
     }
 
     return 0;

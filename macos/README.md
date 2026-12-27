@@ -1,4 +1,4 @@
-# macOS development (1.3.9 / build 79)
+# macOS development (1.3.11 / build 81)
 
 [Installation and runtime setup](README-MAC-INSTALL.md). Apple Silicon native SwiftUI; AVFoundation handles multimedia without Qt/FFmpeg. Mac package is ad hoc signed, not notarized. The portable public candidate does not include unused legacy image/video engines or Real-ESRGAN binaries/model files. Optional setup obtains ComfyUI/FLUX and Real-ESRGAN directly upstream and verifies their pins.
 
@@ -10,4 +10,11 @@ bash build.sh /absolute/path/to/verified/Hikmetgâh.app
 
 This produces a separate signed `.build/Hikmetgâh.app` without altering the installed app. It compiles the current Swift implementation and retains the independently built llama.cpp and whisper.cpp runtime components from the verified seed, includes their exact-source notices, strips legacy unused engines and keeps public package free of model weights. A clean-room build without any seed remains future work; source-only build reproducibility of the independent runtime binaries is not claimed. Source for the lifecycle helper and audio worker is included.
 
-Tests: native public candidate rebuilt, launched and signed on M4; all workflow menu entries visible. Independent official Real-ESRGAN setup tested in an isolated folder and actual 64→256 upscale passed. Four ComfyUI download endpoints and their hashes verified against the installed models, but the full setup script was not rerun from an empty environment. The earlier 1.3.8 app remains functional and unchanged.
+Tests: native public candidate rebuilt, launched and signed on M4; all workflow menu entries visible. Independent official Real-ESRGAN setup tested in an isolated folder and actual 64→256 upscale passed. Four ComfyUI download endpoints and their hashes verified against the installed models, but the full setup script was not rerun from an empty environment. See [the 1.3.11 Mac test report](../TESTSTATUS-1.3.11-mac.md) for the new layout, storage and runtime validation.
+
+Local model startup integration test (explicit ~1.2 MB temporary llama.cpp reference model; never uses the personal model library; requires an idle 16 GiB Apple Silicon test device):
+
+```bash
+bash test-model-startup.sh /absolute/path/to/verified/Hikmetgâh.app
+```
+The managed runtime records the chosen GPU/CPU launch mode and the CPU fallback reason; the retry stops only its own server. GPU retry retains CPU mode if another server is still active on a <=16 GiB machine.

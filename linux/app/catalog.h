@@ -11,7 +11,9 @@
 #include <QJsonObject>
 #include <QHash>
 #include <QElapsedTimer>
+#include <QProcess>
 #include <memory>
+#include "advisor.h"
 
 class Catalog final : public QObject {
     Q_OBJECT
@@ -38,6 +40,10 @@ public:
     QString cpuName() const;
     int cpuThreads() const;
     QString gpuInfo() const;
+    // Estimate before the download. engine: 0 unknown, 1 reports a GPU, 2 CPU only.
+    Q_INVOKABLE QVariantMap advice(const QVariantMap &row, int context, int engine) const;
+    Q_PROPERTY(QString gpuName READ gpuName NOTIFY changed)
+    QString gpuName() const { return gpu_.name; }
     static QVariantMap hubMetadata(const QJsonObject &row);
     static QString ramFit(qint64 bytes, qint64 ram);
     static bool codingModel(const QString &name, const QJsonArray &tags);
@@ -59,6 +65,9 @@ signals:
     void saved(const QUrl &path);
     void useRequested(const QUrl &path);
 private:
+    void readNvidiaMemory();
+    Advisor::Gpu gpu_;
+    QProcess nvidia_;
     QNetworkReply *get(const QUrl &, bool redirect = false);
     void reset();
     struct RecommendationRun;

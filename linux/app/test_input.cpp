@@ -115,6 +115,52 @@ int main(int argc, char **argv) {
     auto *editor = qobject_cast<QQuickItem *>(menu->property("editor").value<QObject *>());
     CHECK(editor && editor->width() > 0 && editor->height() > 0);
     CHECK(waitUntil([&]{return studio.ready();}));
+    if(app.arguments().contains("--tiling-ui")) {
+        auto item = [&](const char *name){return win->findChild<QQuickItem *>(name);};
+        auto *panel = item("sidebarPanel"), *main = item("mainColumn"), *toggle = item("sidebarToggleButton"), *close = item("sidebarCloseButton"), *tabs = item("workspaceTabs"), *chat = item("chatWorkspace"), *coding = item("codingWorkspace"), *audioTab = item("audioWorkspace");
+        auto *select = item("textModelMenuButton"), *imageButton = item("imageModelsButton"), *power=item("modelPowerButton"), *send=item("sendButton");
+        CHECK(panel&&main&&toggle&&close&&tabs&&chat&&coding&&audioTab&&select&&imageButton&&power&&send);
+        auto fits = [&](QQuickItem *x){const auto r=x->mapRectToScene(QRectF(0,0,x->width(),x->height())); return x->isVisible() && r.left()>=-1 && r.right()<=win->width()+1 && r.top()>=-1 && r.bottom()<=win->height()+1 && r.width()>0 && r.height()>0;};
+        CHECK(panel->isVisible());
+        CHECK(fits(chat)&&fits(coding)&&fits(audioTab));
+        CHECK(chat->width()<90&&coding->width()<90&&audioTab->width()<90);
+        QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,centerOf(close));
+        CHECK(waitUntil([&]{return !panel->isVisible();}));
+        QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,centerOf(toggle));
+        CHECK(waitUntil([&]{return panel->isVisible();}));
+        for (int w : {621,450}) {
+            win->resize(w,750);
+            CHECK(waitUntil([&]{return win->width()==w&&!panel->isVisible();}));
+            QTest::qWait(100);
+            CHECK(fits(toggle)&&fits(select)&&fits(imageButton)&&fits(power)&&fits(editor)&&fits(send));
+            const auto before=main->width();
+            QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,centerOf(toggle));
+            CHECK(waitUntil([&]{return panel->isVisible();}));
+            CHECK(qAbs(main->width()-before)<1&&fits(close)&&fits(chat)&&fits(coding)&&fits(audioTab));
+            QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,centerOf(close));
+            CHECK(waitUntil([&]{return !panel->isVisible();}));
+        }
+        win->resize(1000,700);
+        CHECK(waitUntil([&]{return panel->isVisible();}));
+        return 0;
+    }
+    if(app.arguments().contains("--runtime-ui")) {
+        auto *action=win->findChild<QObject *>("runtimeEngineAction"), *dialog=win->findChild<QObject *>("runtimeEngineDialog");
+        CHECK(action&&dialog);
+        CHECK(QFile::exists(":/install-engines.sh")&&QFile::exists(":/packaging/build-llama-runtime.sh"));
+        CHECK(QMetaObject::invokeMethod(action,"triggered"));
+        CHECK(waitUntil([&]{return dialog->property("visible").toBool();}));
+        QFile local(tmp.filePath("llama-server"));CHECK(local.open(QIODevice::WriteOnly));local.write("#!/bin/sh\nexit 0\n");local.close();
+        CHECK(local.setPermissions(QFileDevice::ReadOwner|QFileDevice::WriteOwner|QFileDevice::ExeOwner));
+        CHECK(studio.selectRuntime(QUrl::fromLocalFile(local.fileName())));
+        CHECK(studio.runtimePath()==local.fileName());
+        auto *label=win->findChild<QObject *>("runtimeDetectedPath");CHECK(label&&label->property("text").toString()==local.fileName());
+        CHECK(!studio.selectRuntime(QUrl("https://example.invalid/llama-server")));
+        Desktop restored;CHECK(restored.runtimePath()==local.fileName());
+        auto *install=win->findChild<QObject *>("runtimeInstallButton");CHECK(install&&!install->property("visible").toBool());
+        studio.resetRuntime();CHECK(studio.runtimePath()!=local.fileName());
+        return 0;
+    }
     if(app.arguments().contains("--model-storage-ui")){
         auto *button=win->findChild<QQuickItem *>("imageModelsButton");
         auto *dialog=win->findChild<QObject *>("imageModelsDialog");
@@ -201,6 +247,18 @@ int main(int argc, char **argv) {
         CHECK(waitUntil([&]{return presentation.acceleration().value("checkNumber").toULongLong()>firstCheck;}));
         CHECK(label->property("text").toString().contains("#2"));
 
+        // User-facing execution labels must preserve the exact offload fraction.
+        for (const auto &entry: QList<QPair<QString,QString>>{
+                 {"gpu-vulkan:6/6", "GPU · Vulkan · 6/6"}, {"gpu-cuda:14/14", "GPU · CUDA · 14/14"},
+                 {"gpu-rocm:14/14", "GPU · ROCm · 14/14"}, {"gpu-sycl:14/14", "GPU · SYCL · 14/14"},
+                 {"gpu-opencl:14/14", "GPU · OpenCL · 14/14"}, {"gpu:2/2", "GPU · 2/2"},
+                 {"hybrid:3/6", "GPU + CPU · 3/6"}, {"hybrid:6/6", "GPU + CPU · 6/6 · Gewichte teils auf CPU"}, {"cpu", "CPU"},
+                 {"gpu-active", "GPU aktiv · Layer unbekannt"}, {"unknown", "CPU/GPU · noch nicht nachgewiesen"}}) {
+            QVariant result;
+            const QVariant input(entry.first);
+            CHECK(QMetaObject::invokeMethod(win,"executionModeText",Q_RETURN_ARG(QVariant,result),Q_ARG(QVariant,input)));
+            CHECK(result.toString()==entry.second);
+        }
         QVariant labelResult;
         const QVariant known(QVariantMap{{"topology","MoE"},{"experts",32},{"activeExperts",4}});
         CHECK(QMetaObject::invokeMethod(win,"architectureLabel",Q_RETURN_ARG(QVariant,labelResult),Q_ARG(QVariant,known)));
@@ -215,6 +273,17 @@ int main(int argc, char **argv) {
         CHECK(QMetaObject::invokeMethod(win,"architectureTone",Q_RETURN_ARG(QVariant,unknownTone),Q_ARG(QVariant,hint)));
         CHECK(moeTone!=denseTone && moeTone!=unknownTone && denseTone!=unknownTone);
         auto *modelMenu=win->findChild<QObject *>("textModelMenu"); CHECK(modelMenu);
+        // Card texts: estimate, measurement and unknown must stay distinguishable.
+        const auto text=[&](const char *function,const QVariantMap &advice) {
+            QVariant out; const QVariant in(advice);
+            return QMetaObject::invokeMethod(win,function,Q_RETURN_ARG(QVariant,out),Q_ARG(QVariant,in)) ? out.toString() : QString{};
+        };
+        const QVariantMap estimate{{"level",1},{"basis",2},{"confidence",2},{"low",10},{"high",20},{"measured",0}};
+        CHECK(text("adviceVerdict",estimate).contains("Auf deinem Gerät: flüssig") && text("adviceSpeed",estimate).contains(QString::fromUtf8("10–20 Tok/s")));
+        CHECK(text("adviceBasis",estimate).startsWith("Hochrechnung") && !text("adviceBasis",estimate).contains("gemessen"));
+        CHECK(text("adviceBasis",{{"level",1},{"basis",1},{"low",20},{"high",25},{"measured",24.1}}).contains("gemessen: 24,1"));
+        const QVariantMap none{{"level",0},{"coarse",0},{"basis",0},{"low",0},{"high",0}};
+        CHECK(text("adviceVerdict",none).contains("Noch keine verlässliche Schätzung") && text("adviceSpeed",none).isEmpty());
         CHECK(QMetaObject::invokeMethod(dialog,"close"));
         auto *modelButton=win->findChild<QQuickItem *>("textModelMenuButton");CHECK(modelButton);
         QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,centerOf(modelButton));

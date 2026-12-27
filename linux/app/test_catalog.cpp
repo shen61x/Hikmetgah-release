@@ -75,6 +75,54 @@ int main(int argc, char **argv) {
     CHECK(Catalog::hubMetadata(QJsonObject{{"gguf", QJsonObject{{"architecture", "qwen35"}}}})["topology"].toString() == "Dense");
     CHECK(Catalog::hubMetadata(QJsonObject{{"gguf", QJsonObject{{"architecture", "qwen35moe"}}}})["topology"].toString() == "MoE");
     CHECK(Catalog::hubMetadata(QJsonObject{{"gguf", QJsonObject{{"architecture", "gemma4"}}}})["topology"].toString().isEmpty());
+    // Shared advisor through the Qt glue: catalog rows in, one card out.
+    {
+        const auto laptop = Advisor::device("Intel(R) Core(TM) i7-8550U CPU @ 1.80GHz", {"", 0, true, true}, 15.5, HIK_ENGINE_GPU);
+        const auto desktop = Advisor::device("13th Gen Intel(R) Core(TM) i5-13400F", {"NVIDIA GeForce RTX 4060", 8, true, false}, 15.5, HIK_ENGINE_GPU);
+        const QVariantMap dense{{"file", true}, {"repo", "Qwen/Qwen3-8B-GGUF"}, {"name", "Qwen3-8B-Q4_K_M"}, {"bytes", 5027783488LL}, {"topology", "Dense"}};
+        auto a = Advisor::advise(dense, laptop, 4096);
+        CHECK(a["level"].toInt() == HIK_LEVEL_SLOW && a["mode"].toInt() == HIK_MODE_IGPU && a["high"].toDouble() > 0);
+        a = Advisor::advise(dense, desktop, 4096);
+        CHECK(a["level"].toInt() == HIK_LEVEL_FLUENT && a["mode"].toInt() == HIK_MODE_GPU && a["basis"].toInt() == HIK_BASIS_SIMILAR_HARDWARE);
+        CHECK(!a["tested"].toList().isEmpty() && a["tested"].toList().first().toMap()["url"].toString().startsWith("https://"));
+        CHECK(a["measured"].toDouble() == 0);
+        // The quantization may only be stated in the folder.
+        QVariantMap folder = dense;
+        folder["name"] = "Qwen3-8B";
+        folder["parts"] = QVariantList{QVariantMap{{"path", "Q4_K_M/Qwen3-8B.gguf"}}};
+        CHECK(Advisor::advise(folder, desktop, 4096)["high"] == a["high"]);
+        const QVariantMap moe{{"file", true}, {"repo", "x/Neutral-30B-A3B-GGUF"}, {"name", "Neutral-30B-A3B-Q4_K_M"}, {"bytes", 18600000000LL},
+            {"topologyHint", "MoE"}, {"declaredParameters", 30e9}, {"declaredActiveParameters", 3e9}};
+        a = Advisor::advise(moe, desktop, 4096);
+        CHECK(a["moe"].toBool() && a["active"].toDouble() == 3 && a["level"].toInt() == HIK_LEVEL_NOFIT && a["high"].toDouble() == 0);
+        // Search result without a selected file
+        a = Advisor::advise({{"file", false}, {"repo", "x/Neutral-GGUF"}, {"hubParameters", 4e9}}, desktop, 4096);
+        CHECK((a["notes"].toInt() & HIK_NOTE_ASSUMED_Q4) && a["high"].toDouble() > 0);
+        a = Advisor::advise({{"file", false}, {"repo", "x/Neutral-GGUF"}}, desktop, 4096);
+        CHECK(a["level"].toInt() == HIK_LEVEL_UNKNOWN && a["high"].toDouble() == 0);
+
+        // Detection from a fixture instead of the real machine
+        QTemporaryDir root;
+        CHECK(root.isValid());
+        auto put = [&](const QString &path, const QByteArray &data) {
+            QFile f(root.filePath(path));
+            return QDir().mkpath(QFileInfo(f).path()) && f.open(QIODevice::WriteOnly) && f.write(data) == data.size();
+        };
+        CHECK(!Advisor::detectGpu("Mystery CPU", root.path()).present);
+        CHECK(put("sys/class/drm/card0/device/vendor", "0x8086\n") && put("sys/class/drm/card0/device/device", "0x46a6\n"));
+        const char *cpu = "12th Gen Intel(R) Core(TM) i7-12700H";
+        auto gpu = Advisor::detectGpu(cpu, root.path());
+        CHECK(gpu.present && gpu.integrated);
+        CHECK(put("sys/class/drm/card1/device/vendor", "0x10de\n") && put("sys/class/drm/card1/device/device", "0x28e0\n"));
+        CHECK(put("proc/driver/nvidia/gpus/0000:01:00.0/information", "Model: \t\t NVIDIA GeForce RTX 4060 Laptop GPU\nIRQ: 1\n"));
+        gpu = Advisor::detectGpu(cpu, root.path());
+        CHECK(!gpu.integrated && gpu.name == "NVIDIA GeForce RTX 4060 Laptop GPU");
+        CHECK(put("sys/class/drm/card2/device/vendor", "0x1002\n") && put("sys/class/drm/card2/device/device", "0x744c\n"));
+        CHECK(put("sys/class/drm/card2/device/mem_info_vram_total", "25753026560\n"));
+        CHECK(put("usr/share/misc/pci.ids", "1002  AMD\n\t744c  Navi 31 [Radeon RX 7900 XT/7900 XTX/7900M]\n\t\t0000 1111  Board\n10de  NVIDIA\n"));
+        gpu = Advisor::detectGpu(cpu, root.path());
+        CHECK(!gpu.integrated && gpu.name.contains("7900") && gpu.vram > 23 && gpu.vram < 25);
+    }
     QTemporaryDir tmp;
     CHECK(tmp.isValid());
     CHECK(QDir(tmp.path()).mkdir("models"));

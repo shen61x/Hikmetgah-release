@@ -11,6 +11,10 @@
 #include <QElapsedTimer>
 #include <QUrl>
 #include <functional>
+#include <memory>
+#include <QTemporaryDir>
+#include <QFile>
+#include "executionmode.h"
 
 class QNetworkReply;
 
@@ -36,6 +40,14 @@ class Desktop final : public QObject {
     Q_PROPERTY(bool ownsServer READ ownsServer NOTIFY changed)
     Q_PROPERTY(bool modelTransition READ modelTransition NOTIFY changed)
     Q_PROPERTY(bool mtpActive READ mtpActive NOTIFY changed)
+    Q_PROPERTY(QString runtimePath READ runtimePath NOTIFY changed)
+    Q_PROPERTY(QString runtimeConfigError READ runtimeConfigError NOTIFY changed)
+    Q_PROPERTY(QString executionMode READ executionMode NOTIFY changed)
+    Q_PROPERTY(QString serverErrorDetails READ serverErrorDetails NOTIFY changed)
+    Q_PROPERTY(bool serverLogAvailable READ serverLogAvailable NOTIFY changed)
+    Q_PROPERTY(QString runtimeInstallStatus READ runtimeInstallStatus NOTIFY changed)
+    Q_PROPERTY(QString runtimeInstallLog READ runtimeInstallLog NOTIFY changed)
+    Q_PROPERTY(bool runtimeInstalling READ runtimeInstalling NOTIFY changed)
     Q_PROPERTY(int port READ port WRITE setPort NOTIFY changed)
     Q_PROPERTY(int contextSize READ contextSize WRITE setContextSize NOTIFY changed)
     Q_PROPERTY(int maxOutput READ maxOutput WRITE setMaxOutput NOTIFY changed)
@@ -62,6 +74,16 @@ public:
     bool modelTransition() const { return stopping_ || status_ == "starting"; }
     bool mtpActive() const { return mtpRequested_ && ready_ && ownsServer(); }
     bool ownsServer() const { return server_.state() != QProcess::NotRunning; }
+    QString runtimePath() const;
+    // Explicitly configured engine path that cannot be executed; empty if none.
+    QString runtimeConfigError() const;
+    QString executionMode() const { return ready_ ? (ownsServer() ? executionMode_ : QStringLiteral("external")) : QString{}; }
+    QString serverErrorDetails() const;
+    bool serverLogAvailable() const;
+    Q_INVOKABLE bool openServerLog() const;
+    QString runtimeInstallStatus() const { return runtimeInstallStatus_; }
+    QString runtimeInstallLog() const { return runtimeInstallLog_; }
+    bool runtimeInstalling() const { return runtimeInstalling_; }
     int port() const { return port_; }
     int contextSize() const { return context_; }
     int maxOutput() const { return maxOutput_; }
@@ -86,6 +108,10 @@ public:
     Q_INVOKABLE void removeAttachment(int index);
     Q_INVOKABLE void probe();
     Q_INVOKABLE void startServer();
+    Q_INVOKABLE bool selectRuntime(const QUrl &file);
+    Q_INVOKABLE void resetRuntime();
+    Q_INVOKABLE void installRuntime();
+    Q_INVOKABLE void cancelRuntimeInstall();
     Q_INVOKABLE void stopServer();
     Q_INVOKABLE void send();
     Q_INVOKABLE void cancel();
@@ -114,9 +140,25 @@ private:
     void stopOwnedProcess();
     void clearProbe();
     void launchModelProcess(bool mtp);
+    QString serverLogPath() const;
+    bool prepareServerLog();
+    void drainServerOutput();
+    void writeServerLog(const QByteArray &bytes);
+    void closeServerLog();
+    void refreshExecutionMode();
     QNetworkAccessManager net_;
     QPointer<QNetworkReply> reply_, probe_, preflight_;
-    QProcess server_;
+    QProcess server_, runtimeInstaller_;
+    QFile serverLog_;
+    QByteArray serverLogTail_;
+    ExecutionMode::StartupEvidence serverExecutionEvidence_;
+    ExecutionMode::StartupLogGate serverLogGate_;
+    QString serverLogError_, executionMode_ = "unknown";
+    std::unique_ptr<QTemporaryDir> runtimeTemp_;
+    QString runtimeOverride_, runtimeInstallStatus_, runtimeInstallLog_;
+    bool launchOptionsUnknown_ = false;
+    bool runtimeInstalling_ = false, runtimeCancelled_ = false;
+    void finishRuntimeInstall(bool ok);
     QJsonArray history_;
     QHash<QString, QString> selected_, drafts_, reasons_, areaModels_;
     QHash<QString, QJsonArray> pendingFiles_;

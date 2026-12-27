@@ -1,0 +1,57 @@
+Linux startup improvements, local only. Baseline: d0359d2f50262f63e75bf7aac5fa3a5adbdc3770
+Environment: isolated Debian 13 cloud x86-64, GCC 14.2, Qt 6.8.2 official distribution SDK extracted into scratch; ThinkPad offline. No user system packages, installed apps, models, chats or settings changed. No push/release.
+
+Official package: llama-b13547-bin-ubuntu-vulkan-x64.tar.gz
+URL: https://github.com/ggml-org/llama.cpp/releases/download/b13547/llama-b13547-bin-ubuntu-vulkan-x64.tar.gz
+SHA256 from official release API and independently computed from downloaded archive: 51ba3ee77cbdf977bb4a324a86338677bc3c2cf763b9e4ece8e36c541e62a818.
+Actual CPU b13547 install followed by Vulkan b13547 install into isolated XDG prefix passed; Vulkan library and CPU backend libraries present, old CPU directory preserved and version verified. --list-devices returned (none), no hardware inference performed.
+Native installer entry point bash install-linux.sh --test passed all 22/22 CTest tests (11.94 seconds), actual isolated native binary installation and smoke launch. Regressions covered normal/MTP start flags, partial/unsupported/help-failure options, 0600 fresh per-start stdout/stderr log, error tail, no post-ready logging, safe symlink rejection, engine precedence and validated swap with backup.
+Test project (isolated temporary build)
+      Start  1: qt_quick_offscreen
+ 1/22 Test  #1: qt_quick_offscreen ................   Passed    0.55 sec
+      Start  2: desktop_window
+ 2/22 Test  #2: desktop_window ....................   Passed    0.50 sec
+      Start  3: local_chat_integration
+ 3/22 Test  #3: local_chat_integration ............   Passed    4.39 sec
+      Start  4: local_image_process
+ 4/22 Test  #4: local_image_process ...............   Passed    0.77 sec
+      Start  5: desktop_images_window
+ 5/22 Test  #5: desktop_images_window .............   Passed    0.19 sec
+      Start  6: complete_gguf_variants
+ 6/22 Test  #6: complete_gguf_variants ............   Passed    0.01 sec
+      Start  7: missing_flux_opens_download
+ 7/22 Test  #7: missing_flux_opens_download .......   Passed    0.19 sec
+      Start  8: picture_search_finds_klein_9b
+ 8/22 Test  #8: picture_search_finds_klein_9b .....   Passed    0.19 sec
+      Start  9: mac_workspace_controls
+ 9/22 Test  #9: mac_workspace_controls ............   Passed    0.18 sec
+      Start 10: composer_right_click_pastes
+10/22 Test #10: composer_right_click_pastes .......   Passed    0.42 sec
+      Start 11: composer_enter_sends
+11/22 Test #11: composer_enter_sends ..............   Passed    0.45 sec
+      Start 12: safe_reply_presentation
+12/22 Test #12: safe_reply_presentation ...........   Passed    0.04 sec
+      Start 13: menu_actions_open
+13/22 Test #13: menu_actions_open .................   Passed    0.27 sec
+      Start 14: chat_and_coding_animations
+14/22 Test #14: chat_and_coding_animations ........   Passed    1.27 sec
+      Start 15: engine_acceleration_status
+15/22 Test #15: engine_acceleration_status ........   Passed    0.27 sec
+      Start 16: local_video_clip
+16/22 Test #16: local_video_clip ..................   Passed    0.94 sec
+      Start 17: local_wan_manifest
+17/22 Test #17: local_wan_manifest ................   Passed    0.02 sec
+      Start 18: inline_chat_image_local_fixture
+18/22 Test #18: inline_chat_image_local_fixture ...   Passed    0.28 sec
+      Start 19: chat_image_model_storage_ui
+19/22 Test #19: chat_image_model_storage_ui .......   Passed    0.23 sec
+      Start 20: responsive_tiling_sidebar
+20/22 Test #20: responsive_tiling_sidebar .........   Passed    0.46 sec
+      Start 21: local_runtime_detection_ui
+21/22 Test #21: local_runtime_detection_ui ........   Passed    0.22 sec
+      Start 22: verified_llama_engine_swap
+22/22 Test #22: verified_llama_engine_swap ........   Passed    0.09 sec
+
+100% tests passed, 0 tests failed out of 22
+
+Total Test time (real) =  11.94 sec

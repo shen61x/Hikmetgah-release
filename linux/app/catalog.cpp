@@ -16,6 +16,7 @@
 #include <QStorageInfo>
 #include <QUrlQuery>
 #include <algorithm>
+#include <cmath>
 namespace {
 QUrl hub(QString path) { QUrl u("https://huggingface.co"); u.setPath(path); return u; }
 bool safeRepo(const QString &s) {
@@ -66,6 +67,27 @@ Catalog::Catalog(QObject *parent) : QObject(parent) {
         if (!QDir::isAbsolutePath(xdg)) xdg = QDir::homePath() + "/.local/share";
         external_ = xdg + "/qwen4-local/models";
     }
+    gpu_ = Advisor::detectGpu(cpuName());
+    readNvidiaMemory();
+}
+// The NVIDIA driver does not report VRAM in sysfs. Local query, no network.
+void Catalog::readNvidiaMemory() {
+    if (!QFileInfo::exists("/proc/driver/nvidia/version") || !QFileInfo("/usr/bin/nvidia-smi").isExecutable()) return;
+    connect(&nvidia_, qOverload<int,QProcess::ExitStatus>(&QProcess::finished), this, [this](int code, QProcess::ExitStatus status) {
+        if (code != 0 || status != QProcess::NormalExit) return;
+        for (const auto &line : QString::fromUtf8(nvidia_.readAllStandardOutput().left(8192)).split('\n')) {
+            bool ok = false;
+            const double mib = line.section(',', -1).trimmed().toDouble(&ok);
+            if (!ok || mib <= 0 || line.section(',', 0, -2).trimmed() != gpu_.name) continue;
+            gpu_.vram = std::round(mib / 1024.0); // the driver reports slightly less than the installed amount
+            emit changed();
+            return;
+        }
+    });
+    nvidia_.start("/usr/bin/nvidia-smi", {"--query-gpu=name,memory.total", "--format=csv,noheader,nounits"}, QIODevice::ReadOnly);
+}
+QVariantMap Catalog::advice(const QVariantMap &row, int context, int engine) const {
+    return Advisor::advise(row, Advisor::device(cpuName(), gpu_, ramGiB(), engine), context);
 }
 QNetworkReply *Catalog::get(const QUrl &u, bool redirect) {
     QNetworkRequest req(u);
@@ -186,6 +208,8 @@ QVariantMap Catalog::hubMetadata(const QJsonObject &row) {
     // necessarily the count for a selected full weights variant.
     QVariantMap result{{"architecture", arch}, {"topology", topology},
         {"parameters", 0}, {"metadataSource", "Hub"}, {"topologyConflict", moe && dense}};
+    // Only a fallback for the estimate when the name states no size.
+    if (const auto total = gguf["total"].toDouble(); total > 0) result["hubParameters"] = total;
     addNameMetadata(result, row["id"].toString());
     return result;
 }

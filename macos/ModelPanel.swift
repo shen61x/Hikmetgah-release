@@ -45,6 +45,19 @@ import AppKit
     @Published var variants: [HubVariant] = []
     @Published var viewingRepo: String?
     @Published var library = Hub.library()
+    @Published var downloadLocation = Hub.downloadRoot?.path ?? T("Ordner nicht verfügbar")
+    func chooseDownloadLocation() {
+        guard downloading == nil else { return }
+        let panel=NSOpenPanel(); panel.canChooseDirectories=true; panel.canChooseFiles=false;panel.allowsMultipleSelection=false
+        if panel.runModal() == .OK,let url=panel.url {
+            do {try Hub.chooseDownloadRoot(url);downloadLocation=url.path;library=Hub.library();error=nil}
+            catch {self.error=error.localizedDescription}
+        }
+    }
+    func resetDownloadLocation() {
+        guard downloading == nil else {return}
+        UserDefaults.standard.removeObject(forKey:Hub.downloadKey);downloadLocation=Hub.root.path;library=Hub.library()
+    }
     @Published private(set) var routings: [UUID:ModelTopology] = [:]
     @Published private(set) var defaultRouting: ModelTopology?
     @Published private(set) var defaultUsesLazy = false
@@ -138,7 +151,7 @@ struct ModelPanel: View {
     let remove: (SavedGGUF) -> Void
     let close: () -> Void
     @StateObject private var layout = PanelMode()
-    @MainActor final class PanelMode: ObservableObject { @Published var index = 0; @Published var confirm: HubVariant?; @Published var modelToRemove: SavedGGUF? }
+    @MainActor final class PanelMode: ObservableObject { @Published var index = 0; /* new downloads start with this context */ @Published var adviceContext = 16384; @Published var confirm: HubVariant?; @Published var modelToRemove: SavedGGUF? }
     private var index: Int { layout.index }
     private var panelAccent: Color { HikTheme.mint }
     private func modelTab(_ title: String,_ symbol: String,_ tab: Int) -> some View {
@@ -169,12 +182,15 @@ struct ModelPanel: View {
                 Image(systemName:"memorychip").foregroundStyle(panelAccent).font(.system(size:17))
                 VStack(alignment:.leading,spacing:4) {
                     Text(hub.profile.title).font(.callout.weight(.semibold))
-                    Text(T("RAM-Schätzung für GGUF mit 4k Kontext. Dateigröße, Modell-Puffer und Reserve für macOS sind berücksichtigt."))
+                    Text(T("Einschätzung für %@. Berechnung nur auf diesem Mac.",AdvisorDevice.current.summary))
                         .font(.caption).foregroundStyle(HikTheme.muted).fixedSize(horizontal:false,vertical:true)
                     Text(T("MoE spart Rechenarbeit. Ob Gewichte nachgeladen werden, hängt von der Engine ab."))
                         .font(.caption2).foregroundStyle(HikTheme.muted)
                 }
                 Spacer(minLength:0)
+                Picker(T("Kontext"),selection:$layout.adviceContext) {
+                    ForEach(InferenceLimits.options(ram:hub.profile.bytes),id:\.self) { Text(String($0 / 1024) + "k").tag($0) }
+                }.fixedSize().help(T("Kontextgröße für die Einschätzung. Neue Modelle starten mit 16k."))
             }.padding(11).background(HikTheme.panel,in:RoundedRectangle(cornerRadius:13))
              .overlay { RoundedRectangle(cornerRadius:13).strokeBorder(HikTheme.edge).allowsHitTesting(false) }
             HStack(spacing:4) {
@@ -247,6 +263,7 @@ struct ModelPanel: View {
                 VStack(alignment:.leading,spacing:8) {
                     ForEach(picks) { pick in
                         let match = Hub.existing(pick.variant,library:hub.library)
+                        VStack(alignment:.leading,spacing:8) {
                         HStack(alignment:.center,spacing:10) {
                             VStack(alignment:.leading,spacing:3) {
                                 Text(pick.name).font(.headline)
@@ -256,8 +273,10 @@ struct ModelPanel: View {
                                 architectureInfo(pick.variant,match:match)
                             }
                             Spacer(minLength:5)
-                            catalogBadge(pick.variant.bytes,match:match)
+                            presenceBadge(match)
                             getButton(pick.variant,match:match)
+                        }
+                        AdvisorCard(advice:ModelAdvice(pick.variant,context:layout.adviceContext))
                         }
                         .padding(11).background(HikTheme.panel.opacity(0.67),in:RoundedRectangle(cornerRadius:11))
                     .overlay { RoundedRectangle(cornerRadius:11).strokeBorder(HikTheme.edge).allowsHitTesting(false) }
@@ -302,15 +321,8 @@ struct ModelPanel: View {
             .padding(.horizontal,7).padding(.vertical,4)
             .foregroundStyle(tint).background(tint.opacity(0.12),in:Capsule())
     }
-    @ViewBuilder private func catalogBadge(_ bytes: Int64, match: LocalModelPresence?) -> some View {
-        VStack(alignment:.trailing,spacing:4) {
-            switch match {
-            case .configured: localBadge(T("Bereits vorhanden"),symbol:"checkmark.circle",tint:.green)
-            case .managed: localBadge(T("Bereits vorhanden"),symbol:"checkmark.circle",tint:.green)
-            case nil: EmptyView()
-            }
-            fitBadge(bytes)
-        }
+    @ViewBuilder private func presenceBadge(_ match: LocalModelPresence?) -> some View {
+        if match != nil { localBadge(T("Bereits vorhanden"),symbol:"checkmark.circle",tint:.green) }
     }
     @ViewBuilder private func getButton(_ item: HubVariant, match: LocalModelPresence?) -> some View {
         if let match {
@@ -325,7 +337,8 @@ struct ModelPanel: View {
             }
         } else {
             Button(T("Laden")) {
-                if [.tight,.oversized].contains(hub.profile.fit(item.bytes)) { layout.confirm = item } else { hub.fetch(item) }
+                let advice = ModelAdvice(item,context:layout.adviceContext)
+                if advice.doesNotFit || advice.isTight || [.tight,.oversized].contains(hub.profile.fit(item.bytes)) { layout.confirm = item } else { hub.fetch(item) }
             }.buttonStyle(ConsoleButtonStyle(accent:HikTheme.mint)).disabled(hub.downloading != nil)
         }
     }
@@ -348,6 +361,7 @@ struct ModelPanel: View {
             } else if hub.viewingRepo != nil {
                 List(hub.variants) { item in
                     let match = Hub.existing(item,library:hub.library)
+                    VStack(alignment:.leading,spacing:7) {
                     HStack {
                         VStack(alignment:.leading,spacing:3) {
                             Text(item.label).lineLimit(2)
@@ -355,8 +369,10 @@ struct ModelPanel: View {
                             architectureInfo(item,match:match)
                         }
                         Spacer()
-                        catalogBadge(item.bytes,match:match)
+                        presenceBadge(match)
                         getButton(item,match:match)
+                    }
+                    AdvisorCard(advice:ModelAdvice(item,context:layout.adviceContext))
                     }.padding(.vertical,4)
                 }
             } else if hub.matches.isEmpty {
@@ -372,6 +388,7 @@ struct ModelPanel: View {
                             VStack(alignment:.leading,spacing:4) {
                                 Text(repo.id).lineLimit(1)
                                 architectureBadge(.catalog(repo.id,tags:repo.tags))
+                                AdvisorCard(advice:ModelAdvice(repo,context:layout.adviceContext),compact:true)
                             }
                             Spacer(); Image(systemName:"chevron.right").foregroundStyle(.secondary)
                         }
@@ -383,6 +400,10 @@ struct ModelPanel: View {
     private var local: some View {
         ScrollView {
             VStack(alignment:.leading,spacing:8) {
+                Text(T("Downloadordner für neue Sprachmodelle")).font(.caption.weight(.semibold))
+                Text(hub.downloadLocation).font(.caption2).foregroundStyle(HikTheme.muted).textSelection(.enabled)
+                HStack {Button(T("Ordner wählen …")) {hub.chooseDownloadLocation()};Button(T("Standard")) {hub.resetDownloadLocation()}}.disabled(hub.downloading != nil)
+                Text(T("Vorhandene Modelle bleiben an ihrem bisherigen Speicherort.")).font(.caption2).foregroundStyle(HikTheme.muted)
                 row("Qwen4 · 35B-A3B", detail:T("Vorhandenes Modell"), id:nil)
                 ForEach(hub.library) { item in row(item.title,detail:item.repo + " · " + size(item.bytes),id:item) }
             }.frame(maxWidth:.infinity,alignment:.leading)

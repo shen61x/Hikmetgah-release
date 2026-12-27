@@ -422,14 +422,154 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         completionHandler(nil)
     }
 }
+// llama.cpp counts a layer as offloaded even if its MoE experts or FFN weights
+// stay in system memory. A full count therefore also checks the override warning
+// (only printed with mmap) and CPU-side model buffers beyond the token embeddings.
+struct StartupPlacement {
+    private var layers:Int?,total=0
+    private var metal=false,cpuWeights=false
+    private var vocab=0.0,embd=0.0,bytesPerValue=1.0625,cpuMiB=0.0
+    private static func captures(_ pattern:String,_ line:String) -> [String]? {
+        guard let rx=try? NSRegularExpression(pattern:pattern,options:[.caseInsensitive]) else {return nil}
+        // The last match of a line wins.
+        guard let match=rx.matches(in:line,range:NSRange(line.startIndex...,in:line)).last else {return nil}
+        return (1..<match.numberOfRanges).compactMap {Range(match.range(at:$0),in:line).map {String(line[$0])}}
+    }
+    mutating func feed(_ line:String) {
+        let lower=line.lowercased()
+        if lower.contains("mtl0") || lower.contains("ggml_metal") || lower.contains("metal model buffer") {metal=true}
+        if line.contains("tensor overrides to CPU") {cpuWeights=true}
+        else if line.contains("n_vocab") {vocab=Self.captures(#"\bn_vocab\s*=\s*(\d+)"#,line).flatMap {Double($0[0])} ?? vocab}
+        else if line.contains("n_embd") {embd=Self.captures(#"\bn_embd\s*=\s*(\d+)"#,line).flatMap {Double($0[0])} ?? embd}
+        else if line.contains(" BPW)") {bytesPerValue=max(1.0625,(Self.captures(#"\(([0-9.]+) BPW\)"#,line).flatMap {Double($0[0])} ?? 0)/8)}
+        else if line.contains("model buffer size") {
+            guard let found=Self.captures(#"(\S+)\s+model buffer size\s*=\s*([0-9.]+)\s*MiB"#,line),let size=Double(found[1]) else {return}
+            if found[0].hasPrefix("CPU") || found[0].hasSuffix("_Host") {cpuMiB += size}
+            let embeddings=vocab*embd*bytesPerValue/1048576
+            if embeddings > 0 && cpuMiB > embeddings*1.05+0.05 {cpuWeights=true}
+        }
+        else if lower.contains("offloaded"),let found=Self.captures(#"\boffloaded\s+(\d+)/(\d+)\s+layers\s+to\s+GPU\b"#,line),
+                let x=Int(found[0]),let y=Int(found[1]),y > 0,x <= y {layers=x;total=y;cpuMiB=0}
+    }
+    func evidence(forcedCPU:Bool) -> MacDeviceEvidence {
+        // Explicit CPU flags are meaningful; a loaded Metal backend alone is not.
+        guard let layers else {return forcedCPU ? .cpu : .unknown}
+        if layers == 0 {return .cpu}
+        if layers < total || cpuWeights {return .hybrid(layers,total)}
+        return metal ? .metal : .gpu
+    }
+}
+// Observed startup backend, independent of the requested launch mode.
+enum MacDeviceEvidence: Equatable {
+    case cpu, metal, gpu, unknown, external
+    case hybrid(Int,Int)
+    var label: String {
+        switch self {
+        case .cpu: return T("CPU · Modell läuft")
+        case .metal: return "GPU · Metal"
+        case .gpu: return "GPU"
+        case .hybrid(let layers,let total) where layers == total: return T("GPU + CPU · alle %@ Layer zugeordnet, aber Modellgewichte (z. B. MoE-Experten) liegen auf der CPU",String(total))
+        case .hybrid(let layers,let total): return T("GPU + CPU · %@ von %@ Layern auf der GPU",String(layers),String(total))
+        case .external: return T("Externer Server · CPU/GPU nicht geprüft")
+        case .unknown: return T("CPU/GPU · noch nicht nachgewiesen")
+        }
+    }
+    var compactLabel: String {
+        switch self {
+        case .cpu: return "CPU"
+        case .metal: return "GPU · Metal"
+        case .gpu: return "GPU"
+        case .hybrid(let layers,let total): return "GPU + CPU · \(layers)/\(total)"
+        case .external,.unknown: return T("Unbekannt")
+        }
+    }
+    var isGPU: Bool { self == .metal || self == .gpu }
+    var usesCPU: Bool { if case .hybrid = self {return true}; return self == .cpu }
+    static func classify(_ text:String, forcedCPU:Bool = false) -> Self {
+        var placement=StartupPlacement()
+        for line in text.split(whereSeparator:\.isNewline) {placement.feed(String(line))}
+        return placement.evidence(forcedCPU:forcedCPU)
+    }
+    static func cpuRequested(_ args:[String]) -> Bool {
+        for (index,arg) in args.enumerated().reversed() {
+            if ["-ngl","--gpu-layers","--n-gpu-layers"].contains(arg),args.indices.contains(index+1) {return args[index+1] == "0"}
+            if ["--gpu-layers=0","--n-gpu-layers=0"].contains(arg) {return true}
+        }
+        return false
+    }
+    // Query only this selected executable, with a bounded lifetime. Do not
+    // override deliberate user logging settings or pass unsupported options.
+    static func diagnosticArguments(engine:String,args:[String]) async -> [String] {
+        if args.contains(where:{["-lv","--verbosity","--log-verbosity","--verbose","--log-verbose","-v","--log-disable"].contains($0) || $0.hasPrefix("--log-verbosity=") || $0.hasPrefix("--verbosity=")}) {return args}
+        let supports=await Task.detached(priority:.utility) { () -> Bool in
+            let capture=StartupBackendCapture();let probe=Process()
+            probe.executableURL=URL(fileURLWithPath:engine);probe.arguments=["--help"]
+            probe.standardOutput=capture.pipe.fileHandleForWriting;probe.standardError=capture.pipe.fileHandleForWriting
+            do {try probe.run();capture.closeParentWriter()} catch {capture.closeParentWriter();return false}
+            let deadline=Date().addingTimeInterval(2)
+            while probe.isRunning && Date()<deadline {Thread.sleep(forTimeInterval:0.025)}
+            guard !probe.isRunning else {probe.terminate();return false}
+            // Give the pipe reader a moment to drain the final help output.
+            Thread.sleep(forTimeInterval:0.05)
+            return probe.terminationStatus == 0 && capture.snapshot().contains("--log-verbosity")
+        }.value
+        return supports ? args+["--log-verbosity","4"] : args
+    }
+}
+
+// Keep only a bounded startup buffer in memory. After server readiness, all
+// output is drained and discarded; no prompts/chat output is written to disk.
+final class StartupBackendCapture: @unchecked Sendable {
+    let pipe = Pipe()
+    private let lock = NSLock()
+    private var bytes=Data()
+    private var collecting=true
+    // Evaluated line by line, so long startup output cannot drop the evidence.
+    private var placement=StartupPlacement()
+    private var line=Data()
+    init() {
+        pipe.fileHandleForReading.readabilityHandler={ [weak self] handle in
+            let data=handle.availableData
+            if data.isEmpty {handle.readabilityHandler=nil;return}
+            self?.append(data)
+        }
+    }
+    func append(_ data:Data) {
+        lock.lock(); defer {lock.unlock()}
+        guard collecting else {return}
+        bytes.append(data)
+        if bytes.count > 524288 {bytes=Data(bytes.suffix(524288))}
+        var parts=data.split(separator:10,omittingEmptySubsequences:false)
+        let rest=parts.removeLast()
+        for part in parts {line.append(part);feedLine()}
+        if line.count+rest.count <= 65536 {line.append(rest)}
+    }
+    private func feedLine() {
+        placement.feed(String(decoding:line,as:UTF8.self))
+        line.removeAll(keepingCapacity:true)
+    }
+    func snapshot() -> String {lock.lock();defer {lock.unlock()};return String(decoding:bytes,as:UTF8.self)}
+    func finish(forcedCPU:Bool = false) -> MacDeviceEvidence {
+        lock.lock();defer {lock.unlock()}
+        collecting=false
+        feedLine()
+        bytes.removeAll(keepingCapacity:false)
+        return placement.evidence(forcedCPU:forcedCPU)
+    }
+    func closeParentWriter() {try? pipe.fileHandleForWriting.close()}
+    deinit {pipe.fileHandleForReading.readabilityHandler=nil;try? pipe.fileHandleForReading.close()}
+}
+
 // The helper's stdin stays open for the owner's process lifetime. The kernel
 // closes it even on Force Quit, allowing the helper to reap its own server.
 final class ServerLifetime {
     private let helper = Process()
     private let lease = Pipe()
+    private let startupCapture: StartupBackendCapture?
     var isRunning: Bool { helper.isRunning }
     var exitCode: Int32? { helper.isRunning ? nil : helper.terminationStatus }
-    init(command: [String], environment: [String:String]? = nil, directory: URL? = nil, output: FileHandle? = nil) throws {
+    init(command: [String], environment: [String:String]? = nil, directory: URL? = nil, output: FileHandle? = nil, startupCapture: StartupBackendCapture? = nil) throws {
+        self.startupCapture=startupCapture
         let path = Bundle.main.executableURL?.deletingLastPathComponent().appendingPathComponent("ServerLifetime")
         guard let path, FileManager.default.isExecutableFile(atPath:path.path) else {
             throw LocalError.startup(T("Der Modellserver konnte nicht gestartet werden."))
@@ -441,9 +581,9 @@ final class ServerLifetime {
         helper.environment = environment
         helper.currentDirectoryURL = directory
         helper.standardInput = lease
-        helper.standardOutput = output ?? FileHandle.nullDevice
-        helper.standardError = output ?? FileHandle.nullDevice
-        try helper.run()
+        helper.standardOutput = startupCapture?.pipe.fileHandleForWriting ?? output ?? FileHandle.nullDevice
+        helper.standardError = startupCapture?.pipe.fileHandleForWriting ?? output ?? FileHandle.nullDevice
+        do {try helper.run();startupCapture?.closeParentWriter()} catch {startupCapture?.closeParentWriter();throw error}
     }
     func terminate() { try? lease.fileHandleForWriting.close() }
     deinit { terminate() }
@@ -639,6 +779,8 @@ enum LocalQwen {
         throw LocalError.interrupted
     }
     @MainActor private static var managedDefault: ServerLifetime?
+    @MainActor private static var managedDefaultDevice:MacDeviceEvidence = .unknown
+    @MainActor static var defaultDevice:MacDeviceEvidence { ownsDefault ? managedDefaultDevice : .external }
     @MainActor static var ownsDefault:Bool { managedDefault?.isRunning == true }
     @MainActor static func stopOwned() async throws {
         if let server = managedDefault {
@@ -649,6 +791,7 @@ enum LocalQwen {
             }
             guard !server.isRunning else { throw LocalError.startup(T("Das bisherige Qwen-Modell konnte nicht angehalten werden.")) }
             managedDefault = nil
+            managedDefaultDevice = .unknown
         }
     }
     @MainActor static func stopDefault() async throws {
@@ -701,17 +844,21 @@ enum LocalQwen {
         let overrides = object["EnvironmentVariables"] as? [String:String] ?? [:]
         let env = ProcessInfo.processInfo.environment.merging(overrides) { _, value in value }
         let dir = (object["WorkingDirectory"] as? String).map { URL(fileURLWithPath:$0,isDirectory:true) }
-        let server = try ServerLifetime(command:["--run"] + args,environment:env,directory:dir)
+        guard let engine=args.first else {throw LocalError.startup(T("Der Modellserver konnte nicht gestartet werden."))}
+        let diagnostic=await MacDeviceEvidence.diagnosticArguments(engine:engine,args:Array(args.dropFirst()))
+        let capture=StartupBackendCapture()
+        let server = try ServerLifetime(command:["--run",engine]+diagnostic,environment:env,directory:dir,startupCapture:capture)
         managedDefault = server
+        managedDefaultDevice = .unknown
         do {
             for _ in 0..<45 {
                 try Task.checkCancellation()
                 guard server.isRunning else { break }
-                if await ready() { return }
+                if await ready() { try await Task.sleep(for:.milliseconds(100)); managedDefaultDevice=capture.finish(forcedCPU:MacDeviceEvidence.cpuRequested(diagnostic)); return }
                 try await Task.sleep(for:.seconds(1))
             }
             throw LocalError.startup(T("Qwen ist noch nicht bereit. Klicke auf „Status prüfen“, sobald das Modell geladen ist."))
-        } catch { server.terminate(); throw error }
+        } catch { _=capture.finish(); server.terminate(); managedDefaultDevice = .unknown; throw error }
     }
 }
 enum ChatDisk {
