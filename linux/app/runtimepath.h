@@ -4,19 +4,31 @@
 #include <QFileInfo>
 #include <QStandardPaths>
 
-// An explicitly configured external engine takes priority. The packaged
-// engine is the default for fresh AppImage installations; no online lookup.
 namespace RuntimePath {
+inline bool usable(const QString &path) {
+    const QFileInfo f(path);
+    return QDir::isAbsolutePath(path) && f.isFile() && f.isExecutable();
+}
 inline QString bundled(const QString &appDir) {
     return QDir::cleanPath(QDir(appDir).absoluteFilePath("../lib/hikmetgah/llama/bin/llama-server-offline"));
 }
-inline QString select(const QString &overridePath, const QString &appDir) {
+inline QString managed(const QString &data) {
+    return QDir(data).filePath("hikmetgah-native/lib/hikmetgah/llama/bin/llama-server-offline");
+}
+inline QString select(const QString &overridePath, const QString &appDir,
+                      const QString &data = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation),
+                      const QString &home = QDir::homePath()) {
     if (!overridePath.isEmpty()) return overridePath;
-    const auto candidate=bundled(appDir);
-    if (QFileInfo(candidate).isFile() && QFileInfo(candidate).isExecutable()) return candidate;
+    const QStringList candidates{bundled(appDir), managed(data),
+        QDir(home).filePath(".local/bin/llama-server"), QDir(home).filePath("bin/llama-server"),
+        QStringLiteral("/usr/local/bin/llama-server"), QStringLiteral("/usr/bin/llama-server")};
+    for (const auto &candidate : candidates) if (usable(candidate)) return candidate;
     return QStandardPaths::findExecutable("llama-server");
 }
+inline QString &manualOverride() { static QString path; return path; }
 inline QString selected() {
-    return select(qEnvironmentVariable("HIKMETGAH_LLAMA_SERVER"),QCoreApplication::applicationDirPath());
+    if (usable(manualOverride())) return manualOverride();
+    const auto env = qEnvironmentVariable("HIKMETGAH_LLAMA_SERVER");
+    return select(usable(env) ? env : QString{}, QCoreApplication::applicationDirPath());
 }
 }
