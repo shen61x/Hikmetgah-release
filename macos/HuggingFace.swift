@@ -55,8 +55,9 @@ struct SavedGGUF: Codable, Identifiable {
     let firstFile: String
     let bytes: Int64
     var verifiedParts: [HubFile]? = nil
+    var storageRoot: URL? = nil
     var title: String { URL(fileURLWithPath: label).lastPathComponent }
-    var folder: URL { Hub.root.appendingPathComponent(id.uuidString, isDirectory: true) }
+    var folder: URL { (storageRoot ?? Hub.root).appendingPathComponent(id.uuidString, isDirectory: true) }
     var url: URL { folder.appendingPathComponent(firstFile) }
 }
 final class HubDelegate: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
@@ -151,6 +152,34 @@ enum LocalModelPresence { case managed(SavedGGUF), configured }
 enum Hub {
     static let base = URL(string: "https://huggingface.co")!
     static let root = ChatDisk.url.deletingLastPathComponent().appendingPathComponent("Modelle", isDirectory: true)
+    static let downloadKey = "hikmetgah.textModelDownloadBookmark"
+    static let historyKey = "hikmetgah.textModelLocations"
+    static func resolve(_ data:Data) -> URL? {
+        var stale=false
+        guard let url=try? URL(resolvingBookmarkData:data,options:[.withoutUI,.withoutMounting],relativeTo:nil,bookmarkDataIsStale:&stale), !stale,
+              let info=try? url.resourceValues(forKeys:[.isDirectoryKey,.isSymbolicLinkKey]),info.isDirectory == true,info.isSymbolicLink != true else {return nil}
+        return url
+    }
+    static var downloadRoot: URL? {
+        guard let bookmark=UserDefaults.standard.data(forKey:downloadKey) else {return root}
+        return resolve(bookmark)
+    }
+    static func chooseDownloadRoot(_ url:URL) throws {
+        let values=try url.resourceValues(forKeys:[.isDirectoryKey,.isSymbolicLinkKey])
+        guard values.isDirectory == true, values.isSymbolicLink != true, FileManager.default.isWritableFile(atPath:url.path) else {throw HubError.badFile}
+        let bookmark=try url.bookmarkData(options:[],includingResourceValuesForKeys:nil,relativeTo:nil)
+        var history=UserDefaults.standard.array(forKey:historyKey) as? [Data] ?? []
+        if !history.contains(bookmark) {history.append(bookmark)}
+        UserDefaults.standard.set(history,forKey:historyKey)
+        UserDefaults.standard.set(bookmark,forKey:downloadKey)
+    }
+    static var libraryRoots: [URL] {
+        var result=[root]
+        for data in UserDefaults.standard.array(forKey:historyKey) as? [Data] ?? [] {
+            if let url=resolve(data), !result.contains(where:{$0.standardizedFileURL == url.standardizedFileURL}) {result.append(url)}
+        }
+        return result
+    }
     static let session: URLSession = {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 60
@@ -258,25 +287,30 @@ enum Hub {
         return singles.sorted { $0.bytes < $1.bytes }
     }
     static func library() -> [SavedGGUF] {
-        let folders = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
-        return folders.compactMap { folder -> SavedGGUF? in
-            guard let bytes = try? Data(contentsOf:folder.appendingPathComponent("model.json")),
-                  let item = try? JSONDecoder().decode(SavedGGUF.self, from:bytes),
-                  item.id.uuidString == folder.lastPathComponent, modelName(item.firstFile), !auxiliary(item.firstFile),
-                  FileManager.default.isReadableFile(atPath:item.url.path) else { return nil }
-            return item
+        var seen=Set<UUID>()
+        return libraryRoots.flatMap { directory in
+            let folders=(try? FileManager.default.contentsOfDirectory(at:directory,includingPropertiesForKeys:[.isDirectoryKey,.isSymbolicLinkKey])) ?? []
+            return folders.compactMap { folder -> SavedGGUF? in
+                guard let info=try? folder.resourceValues(forKeys:[.isDirectoryKey,.isSymbolicLinkKey]),info.isDirectory == true,info.isSymbolicLink != true,
+                      let bytes=try? Data(contentsOf:folder.appendingPathComponent("model.json")),
+                      var item=try? JSONDecoder().decode(SavedGGUF.self,from:bytes),item.id.uuidString == folder.lastPathComponent,
+                      modelName(item.firstFile),!auxiliary(item.firstFile) else {return nil}
+                item.storageRoot=directory
+                guard FileManager.default.isReadableFile(atPath:item.url.path),seen.insert(item.id).inserted else {return nil}
+                return item
+            }
         }.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
     }
-    static func delete(_ item: SavedGGUF, in directory: URL = root) throws {
-        let folder = directory.appendingPathComponent(item.id.uuidString,isDirectory:true)
-        let values = try folder.resourceValues(forKeys:[.isDirectoryKey,.isSymbolicLinkKey])
+    static func delete(_ item: SavedGGUF, in directory: URL? = nil) throws {
+        let base=directory ?? item.storageRoot ?? root
+        if directory == nil && !libraryRoots.contains(where:{$0.standardizedFileURL == base.standardizedFileURL}) {throw HubError.badFile}
+        let folder=base.appendingPathComponent(item.id.uuidString,isDirectory:true)
+        let values=try folder.resourceValues(forKeys:[.isDirectoryKey,.isSymbolicLinkKey])
         guard values.isDirectory == true, values.isSymbolicLink != true,
-              let data = try? Data(contentsOf:folder.appendingPathComponent("model.json")),
-              let stored = try? JSONDecoder().decode(SavedGGUF.self,from:data),
+              let data=try? Data(contentsOf:folder.appendingPathComponent("model.json")),
+              let stored=try? JSONDecoder().decode(SavedGGUF.self,from:data),
               stored.id == item.id, stored.repo == item.repo, stored.revision == item.revision,
-              stored.label == item.label, stored.firstFile == item.firstFile, modelName(stored.firstFile) else {
-            throw HubError.badFile
-        }
+              stored.label == item.label, stored.firstFile == item.firstFile, modelName(stored.firstFile) else {throw HubError.badFile}
         try FileManager.default.removeItem(at:folder)
     }
     static func complete(_ parts: [HubFile], in directory: URL, first: String) -> Bool {
@@ -307,13 +341,13 @@ enum Hub {
         guard let left = fingerprint(lhs), let right = fingerprint(rhs) else { return false }
         return left == right
     }
-    static func existing(_ v: HubVariant, library: [SavedGGUF], in directory: URL = root) -> LocalModelPresence? {
+    static func existing(_ v: HubVariant, library: [SavedGGUF], in directory: URL? = nil) -> LocalModelPresence? {
         if configured(v) { return .configured }
         for item in library where item.bytes == v.bytes {
             let pinned = item.repo.caseInsensitiveCompare(v.repo) == .orderedSame && item.revision == v.revision && item.label == v.label
             let parts = item.verifiedParts ?? v.files
             guard pinned || (item.verifiedParts != nil && sameContents(parts,v.files)) else { continue }
-            let folder = directory.appendingPathComponent(item.id.uuidString,isDirectory:true)
+            let folder = (directory ?? item.storageRoot ?? root).appendingPathComponent(item.id.uuidString,isDirectory:true)
             if complete(parts,in:folder,first:item.firstFile) { return .managed(item) }
         }
         return nil
@@ -338,7 +372,8 @@ enum Hub {
         guard let repo = path(choice.repo), repo.count == 2, component(choice.revision),
               !choice.files.contains(where:{ auxiliary($0.path) }),
               let first = choice.files.first, let firstName = modelPath(first.path)?.last else { throw HubError.incompatible }
-        let object = SavedGGUF(id: UUID(), repo: choice.repo, revision: choice.revision, label: choice.label, firstFile: firstName, bytes: choice.bytes, verifiedParts:choice.files)
+        guard let chosenRoot=downloadRoot else {throw LocalError.file("Der ausgewählte Downloadordner ist nicht verfügbar. Bitte verbinde den Datenträger oder wähle den Standardordner.")}
+        let object = SavedGGUF(id: UUID(), repo: choice.repo, revision: choice.revision, label: choice.label, firstFile: firstName, bytes: choice.bytes, verifiedParts:choice.files,storageRoot:chosenRoot)
         let fm = FileManager.default
         try fm.createDirectory(at: object.folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         var success = false
