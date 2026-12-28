@@ -31,7 +31,16 @@ import CryptoKit
         try Data("corrupt".utf8).write(to:payload)
         do { try MacUpdatePolicy.verifyDigest(payload,candidate:fixture); fatalError("bad digest accepted") } catch UpdateFailure.invalid { }
         for path in CommandLine.arguments.dropFirst() {
-            let archive=URL(fileURLWithPath:path); let good=archive.lastPathComponent == "good.zip"
+            let archive=URL(fileURLWithPath:path)
+            if archive.lastPathComponent == filename {
+                let target=work.appendingPathComponent("real-package")
+                try FileManager.default.createDirectory(at:target,withIntermediateDirectories:false)
+                let app=try MacUpdateArchive.extract(archive,to:target)
+                try MacUpdateInstall.verify(app,version:UpdateVersion("1.3.12")!)
+                print("PASS actual release archive, version and deep signature")
+                continue
+            }
+            let good=archive.lastPathComponent == "good.zip"
             do { let entries=try MacUpdateArchive.inspect(archive); precondition(!entries.isEmpty); let target=work.appendingPathComponent("extract-"+UUID().uuidString); try FileManager.default.createDirectory(at:target,withIntermediateDirectories:false); _=try MacUpdateArchive.extract(archive,to:target); precondition(good,"unsafe archive accepted") }
             catch { precondition(!good,"valid archive rejected: \(error)") }
         }

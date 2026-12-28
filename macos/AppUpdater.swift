@@ -2,6 +2,7 @@ import Foundation
 import SwiftUI
 import AppKit
 import CryptoKit
+import Compression
 import Darwin
 
 // GitHub is the only update source. A published asset ID, its GitHub-provided
@@ -102,8 +103,13 @@ private final class UpdateNetwork: NSObject, URLSessionTaskDelegate {
 // Symlinks within the app (e.g. framework Versions/Current) are permitted.
 enum MacUpdateArchive {
     static let root = "Hikmetgâh.app"
-    struct Entry { let name: String; let key: String; let size: Int; let link: Bool; let directory: Bool; let range: Range<Int> }
+    struct Entry { let name: String; let key: String; let size: Int; let link: Bool; let directory: Bool; let range: Range<Int>; let payload: Range<Int>; let method: Int }
     static func pathKey(_ p: String) -> String { p.precomposedStringWithCanonicalMapping.lowercased() }
+    static func canonicalPath(_ path: String) throws -> String {
+        guard let resolved = realpath(path, nil) else { throw UpdateFailure.invalid }
+        defer { free(resolved) }
+        return String(cString:resolved)
+    }
     static func run(_ executable: String, _ arguments: [String], stdout: FileHandle? = nil) throws {
         let p = Process(); p.executableURL = URL(fileURLWithPath:executable); p.arguments = arguments
         p.standardOutput = stdout ?? FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
@@ -165,7 +171,7 @@ enum MacUpdateArchive {
                 guard try n(stop,4) == crc, try n(stop+4,4) == packed, try n(stop+8,4) == size else { throw UpdateFailure.invalid }; stop += 12
             }
             guard stop <= offset else { throw UpdateFailure.invalid }
-            entries.append(Entry(name:name,key:key,size:size,link:link,directory:directory,range:local..<stop))
+            entries.append(Entry(name:name,key:key,size:size,link:link,directory:directory,range:local..<stop,payload:start..<start+packed,method:method))
             cursor += 46+nameLength+extra+comment
         }
         guard cursor == e else { throw UpdateFailure.invalid }
@@ -192,18 +198,30 @@ enum MacUpdateArchive {
     }
     static func extract(_ archive: URL, to staging: URL) throws -> URL {
         let entries = try inspect(archive)
-        // unzip's member argument is a glob; reject metacharacters for links.
+        // Read symlink bytes from their already-validated ZIP payload rather than
+        // passing a Unicode filename through macOS Process/unzip normalization.
+        let bytes = try Data(contentsOf: archive, options: .mappedIfSafe)
         for entry in entries where entry.link {
-            guard !entry.name.contains("["), !entry.name.contains("?"), !entry.name.contains("*"), !entry.name.contains("]") else { throw UpdateFailure.invalid }
-            let linkFile = staging.appendingPathComponent(UUID().uuidString)
-            guard FileManager.default.createFile(atPath:linkFile.path,contents:nil,attributes:[.posixPermissions:0o600]) else { throw UpdateFailure.install }
-            let handle = try FileHandle(forWritingTo:linkFile)
-            try run("/usr/bin/unzip",["-p",archive.path,entry.name],stdout:handle); try handle.close()
-            let data = try Data(contentsOf:linkFile); try FileManager.default.removeItem(at:linkFile)
+            let packed = bytes.subdata(in:entry.payload)
+            let data: Data
+            if entry.method == 0 {
+                data = packed
+            } else {
+                var decoded = Data(count:entry.size + 1)
+                let size = decoded.withUnsafeMutableBytes { destination in
+                    packed.withUnsafeBytes { source in
+                        guard let dst = destination.bindMemory(to:UInt8.self).baseAddress, let src = source.bindMemory(to:UInt8.self).baseAddress else { return 0 }
+                        return compression_decode_buffer(dst, destination.count, src, source.count, nil, COMPRESSION_ZLIB)
+                    }
+                }
+                guard size == entry.size else { throw UpdateFailure.invalid }
+                data = decoded.prefix(size)
+            }
             guard data.count == entry.size, let target = String(data:data,encoding:.utf8), safeLink(target,at:entry.name) else { throw UpdateFailure.invalid }
         }
         try run("/usr/bin/unzip",["-q",archive.path,"-d",staging.path])
-        let app=staging.appendingPathComponent(root,isDirectory:true)
+        let app=URL(fileURLWithPath:try canonicalPath(staging.appendingPathComponent(root).path),isDirectory:true)
+        let prefix=(try canonicalPath(app.path)).precomposedStringWithCanonicalMapping+"/"
         let fm=FileManager.default
         guard try fm.contentsOfDirectory(atPath:staging.path).map({pathKey($0)}) == [pathKey(root)],
               let iterator=fm.enumerator(at:app,includingPropertiesForKeys:[.isSymbolicLinkKey,.isRegularFileKey,.fileSizeKey],options:[]) else { throw UpdateFailure.invalid }
@@ -211,15 +229,16 @@ enum MacUpdateArchive {
         var seen=Set<String>(), actualTotal=0
         for case let file as URL in iterator {
             let values=try file.resourceValues(forKeys:[.isSymbolicLinkKey,.isRegularFileKey,.fileSizeKey])
-            guard file.path.hasPrefix(app.path+"/") else { throw UpdateFailure.invalid }
-            let relative=pathKey(root+String(file.path.dropFirst(app.path.count)))
+            let actualPath=file.path.precomposedStringWithCanonicalMapping
+            guard actualPath.hasPrefix(prefix) else { throw UpdateFailure.invalid }
+            let relative=pathKey(root+"/"+String(actualPath.dropFirst(prefix.count)))
             if values.isRegularFile == true || values.isSymbolicLink == true {
                 guard let entry=expected[relative], seen.insert(relative).inserted, entry.link == (values.isSymbolicLink == true) else { throw UpdateFailure.invalid }
                 if !entry.link { guard values.fileSize == entry.size else { throw UpdateFailure.invalid }; actualTotal += entry.size }
             }
             if values.isSymbolicLink == true {
-                let resolved=file.resolvingSymlinksInPath().standardizedFileURL.path
-                guard resolved.hasPrefix(app.standardizedFileURL.path+"/") else { throw UpdateFailure.invalid }; iterator.skipDescendants()
+                let resolved=(try canonicalPath(file.path)).precomposedStringWithCanonicalMapping
+                guard resolved.hasPrefix(prefix) else { throw UpdateFailure.invalid } // FileManager enumerator does not descend into symlinks.
             }
         }
         guard seen.count == expected.count, actualTotal <= MacUpdatePolicy.maxExpanded else { throw UpdateFailure.invalid }
@@ -229,6 +248,11 @@ enum MacUpdateArchive {
 
 
 enum MacUpdateInstall {
+    static func directChild(_ child: URL, of parent: URL, relative: String) -> Bool {
+        guard let actual=try? MacUpdateArchive.canonicalPath(child.path),
+              let base=try? MacUpdateArchive.canonicalPath(parent.path) else { return false }
+        return actual.precomposedStringWithCanonicalMapping == (base+"/"+relative).precomposedStringWithCanonicalMapping
+    }
     static func verify(_ app: URL, version: UpdateVersion) throws {
         let fm=FileManager.default
         let plist=app.appendingPathComponent("Contents/Info.plist")
@@ -238,7 +262,7 @@ enum MacUpdateInstall {
               info["CFBundleExecutable"] as? String == "QwenLokal", info["CFBundlePackageType"] as? String == "APPL",
               info["CFBundleShortVersionString"] as? String == version.text,
               fm.isExecutableFile(atPath:executable.path),
-              executable.resolvingSymlinksInPath().path == executable.path else { throw UpdateFailure.invalid }
+              directChild(executable,of:app,relative:"Contents/MacOS/QwenLokal"), directChild(plist,of:app,relative:"Contents/Info.plist") else { throw UpdateFailure.invalid }
         do {
             try MacUpdateArchive.run("/usr/bin/lipo",["-verify_arch","arm64",executable.path])
             try MacUpdateArchive.run("/usr/bin/codesign",["--verify","--deep","--strict",app.path])
@@ -247,7 +271,7 @@ enum MacUpdateInstall {
     static func install(_ fresh: URL, version: UpdateVersion, current: URL) throws {
         let fm=FileManager.default
         let target=current.standardizedFileURL, parent=target.deletingLastPathComponent()
-        guard target.pathExtension == "app", target.resolvingSymlinksInPath().path == target.path,
+        guard target.pathExtension == "app", directChild(target,of:parent,relative:target.lastPathComponent),
               fm.isWritableFile(atPath:parent.path), fm.isWritableFile(atPath:target.path),
               Bundle(url:target)?.bundleIdentifier == "de.sercan.qwenlokal" else { throw UpdateFailure.install }
         let sibling=parent.appendingPathComponent(".hikmetgah-update-\(UUID().uuidString)",isDirectory:true)
@@ -274,7 +298,7 @@ enum MacUpdateInstall {
         guard backup.deletingLastPathComponent() == current.standardizedFileURL.deletingLastPathComponent(),
               backup.lastPathComponent.hasPrefix(".hikmetgah-update-"),
               UUID(uuidString:String(backup.lastPathComponent.dropFirst(".hikmetgah-update-".count))) != nil,
-              backup.resolvingSymlinksInPath().path == backup.path,
+              directChild(backup,of:backup.deletingLastPathComponent(),relative:backup.lastPathComponent),
               Bundle(url:backup.appendingPathComponent(MacUpdateArchive.root))?.bundleIdentifier == "de.sercan.qwenlokal" else { return }
         if (try? FileManager.default.removeItem(at:backup)) != nil { UserDefaults.standard.removeObject(forKey:key) }
     }
